@@ -145,6 +145,7 @@ Codex loads its own instructions). `trailing_questions: false` keeps it to dialo
   "codex_model": "",
   "trailing_questions": true,
   "toast": false,
+  "notify_when_focused": false,
   "debug": false,
   "group_spaces_by_machine": true,
   "show_machine_names": true
@@ -176,6 +177,8 @@ at them.
 - `debug`: append one line per detection step to `~/.config/herdr-app/asks.log`.
 - `toast`: Herdr already toasts "needs you" for a blocked agent; `true` adds a second toast
   with the question.
+- `notify_when_focused`: `true` toasts for the terminal you are looking at too (default `false`:
+  that terminal is skipped). Needs `toast: true` for prose questions and stopped agents.
 
 Keys: `tabs-asks.toggle` shows or hides the panel, `tabs-asks.open` opens it,
 `tabs-asks.recheck` re-reads every agent's current turn (after a rule change or a miss),

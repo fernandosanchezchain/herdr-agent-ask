@@ -120,10 +120,10 @@ export class Engine {
     if (this.config) this.started = true;
     for (const a of healed) logAnswer(a, this.config, a.answered_at, "picked up late");
     for (const t of toCheck) this.checkTurn(t, list.find((x) => x.address === t.address) ?? null, cx);
-    for (const ask of stopped) if (this.config?.toast && focused()?.terminal !== ask.address) notify({ title: `${ask.agent} stopped`, body: ask.question, level: "warning", timeout: 5000, action: { name: "tabs-asks.open" } });
+    for (const ask of stopped) if (this.config?.toast && this.toastable(ask.address)) notify({ title: `${ask.agent} stopped`, body: ask.question, level: "warning", timeout: 5000, action: { name: "tabs-asks.open" } });
     for (const ask of fresh) {
       if (ask.kind !== "STOPPED") this.enrich(ask.id, cx);
-      if (this.config?.toast !== false && !this.notified.has(ask.id) && focused()?.terminal !== ask.address) {
+      if (this.config?.toast !== false && !this.notified.has(ask.id) && this.toastable(ask.address)) {
         this.notified.add(ask.id);
         notify({ title: `${ask.agent} is asking`, body: ask.question || "needs your input", level: "warning", timeout: 5000, action: { name: "tabs-asks.open" } });
       }
@@ -186,6 +186,9 @@ export class Engine {
     });
   }
 
+  // A toast for the terminal the person is looking at is noise unless `notify_when_focused` says otherwise.
+  toastable(address) { return this.config?.notify_when_focused === true || focused()?.terminal !== address; }
+
   // With `debug: true` in asks.json, one line per step goes to ~/.config/herdr-app/asks.log.
   debug(line) {
     if (!this.config?.debug) return;
@@ -236,7 +239,7 @@ export class Engine {
         };
         let added = false;
         update((s) => { if (!s.asks.some((a) => a.id === key)) { s.asks.unshift(ask); added = true; } });
-        if (added && this.config?.toast && focused()?.terminal !== t.address) notify({ title: `${ask.agent} is asking`, body: ask.question, level: "warning", timeout: 5000, action: { name: "tabs-asks.open" } });
+        if (added && this.config?.toast && this.toastable(t.address)) notify({ title: `${ask.agent} is asking`, body: ask.question, level: "warning", timeout: 5000, action: { name: "tabs-asks.open" } });
       } catch {}
       finally { this.checking.delete(key); cx.notify(); }
     });
