@@ -113,3 +113,10 @@ test("Claude Code: a question in an earlier turn is found when a background wake
   assert.match(segs[0].message, /Should I keep waiting for the probe\?/);
   assert.equal(parseClaudeMessage(fixture("claude-question-then-wakeup")).hasQuestion, false, "the single-message reader still returns the last turn");
 });
+
+test("Claude Code: a multi-paragraph prompt (a paste with blank lines) is not the agent's message", () => {
+  const r = parseClaudeMessage(fixture("claude-pasted-prompt"));
+  assert.equal(r.hasQuestion, false, "the question inside the person's paste is not the agent asking");
+  assert.match(r.message, /Nothing is pending/);
+  assert.doesNotMatch(r.message, /Should I keep waiting/);
+});

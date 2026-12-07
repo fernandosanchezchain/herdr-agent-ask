@@ -164,10 +164,11 @@ export function parseClaudeMessages(text) {
   let start = -1;
   for (let i = lines.length - 1; i >= 0; i--) if (sentPrompt(lines, i)) { start = i; break; }
   if (start < 0) return [];
-  // Skip the prompt's own continuation lines.
-  let i = start + 1;
-  while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*[⏺•·✻✢✶✽*]/.test(lines[i])) i++;
   const FOOTER = /^[✻✢✶✽*]\s.*·\s*(done|idle)/;
+  // Skip the prompt's own continuation lines up to the agent's first line. A pasted prompt has
+  // blank and unindented lines of its own, so indentation alone does not mark where it ends.
+  let i = start + 1;
+  while (i < lines.length && !/^[⏺●•]\s/.test(lines[i]) && !FOOTER.test(lines[i]) && !RULE.test(lines[i]) && !/^❯/.test(lines[i])) i++;
   let end = lines.length;
   for (let k = i; k < lines.length; k++) if (RULE.test(lines[k]) || /^❯/.test(lines[k])) { end = k; break; }
   // Each chunk runs up to a footer; text after the last footer (a recap) belongs to no turn.
