@@ -163,11 +163,21 @@ export function parseClaudeMessage(text) {
   // Skip the prompt's own continuation lines.
   let i = start + 1;
   while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*[⏺•·✻✢✶✽*]/.test(lines[i])) i++;
+  // Background wake-ups print their own "✻ … done" footer without a new prompt: the turn that
+  // just finished is the one between the last footer and the one before it, not the first.
+  const FOOTER = /^[✻✢✶✽*]\s.*·\s*(done|idle)/;
+  let end = lines.length;
+  for (let k = i; k < lines.length; k++) if (RULE.test(lines[k]) || /^❯/.test(lines[k])) { end = k; break; }
+  let last = -1;
+  for (let k = i; k < end; k++) if (FOOTER.test(lines[k])) last = k;
+  if (last >= 0) {
+    for (let k = last - 1; k >= i; k--) if (FOOTER.test(lines[k])) { i = k + 1; break; }
+  }
   const out = [];
   let skipDialog = false;
   for (; i < lines.length; i++) {
     const l = lines[i];
-    if (/^[✻✢✶✽*]\s.*·\s*(done|idle)/.test(l) || RULE.test(l) || /^❯/.test(l)) break;
+    if (FOOTER.test(l) || RULE.test(l) || /^❯/.test(l)) break;
     if (/^\s*(⎿|Searched for|Read \d|Ran \d|Listed \d|Wrote \d|Edited \d)/.test(l)) continue;
     // A dialog the person answered or declined leaves "⏺ User declined to answer questions" and
     // the questions under it on screen: not something the agent is asking now.

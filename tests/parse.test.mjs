@@ -95,3 +95,12 @@ test("normalize: real options stay, and per-question options are cleaned", () =>
   assert.deepEqual(m.questions.map((q) => [q.text, q.options, q.recommended]), [["Who?", ["A", "B"], null], ["Which?", ["C"], 0]]);
   assert.equal(normalize(null), null);
 });
+
+test("Claude Code: background wake-ups leave several done footers after one prompt; the last turn is the message", () => {
+  const r = parseLastMessage(fixture("claude-background-wakeups"), "claude-code");
+  assert.equal(r.hasQuestion, true);
+  assert.match(r.message, /Should I merge the release branch now\?/);
+  assert.match(r.message, /2\. Hold/);
+  assert.doesNotMatch(r.message, /CronCreate|Nothing to report yet|still running/, "earlier wake-ups are not part of the message");
+  assert.doesNotMatch(r.message, /Churned for/, "the done footer is dropped");
+});
