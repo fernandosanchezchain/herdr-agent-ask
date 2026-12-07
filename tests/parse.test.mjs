@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { parseLastMessage, parseClaudeMessage, parseCodexMessage, parseScreen, parseReport, normalize } from "../mods/tabs-asks/parse.js";
+import { parseLastMessage, parseClaudeMessage, parseClaudeMessages, parseCodexMessage, parseScreen, parseReport, normalize } from "../mods/tabs-asks/parse.js";
 
 const fixture = (name) => fs.readFileSync(new URL(`./fixtures/${name}.txt`, import.meta.url), "utf8");
 
@@ -103,4 +103,13 @@ test("Claude Code: background wake-ups leave several done footers after one prom
   assert.match(r.message, /2\. Hold/);
   assert.doesNotMatch(r.message, /CronCreate|Nothing to report yet|still running/, "earlier wake-ups are not part of the message");
   assert.doesNotMatch(r.message, /Churned for/, "the done footer is dropped");
+});
+
+test("Claude Code: a question in an earlier turn is found when a background wake-up printed after it", () => {
+  const segs = parseClaudeMessages(fixture("claude-question-then-wakeup"));
+  assert.equal(segs.length, 2);
+  assert.equal(segs[1].hasQuestion, false, "the last turn is the scheduled run, which asks nothing");
+  assert.equal(segs[0].hasQuestion, true);
+  assert.match(segs[0].message, /Should I keep waiting for the probe\?/);
+  assert.equal(parseClaudeMessage(fixture("claude-question-then-wakeup")).hasQuestion, false, "the single-message reader still returns the last turn");
 });

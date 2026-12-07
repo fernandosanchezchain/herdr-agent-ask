@@ -3,7 +3,7 @@
 // report parsers live in parse.js (no Herdr import), so they can be tested with plain Node.
 import { terminals, agents, focused, hc, exec, notify, appHome } from "herdr";
 import { readState, update, hash, statusOf, reportOf, msgOf, agentName, wizardOn, declinedOn, logAnswer, MAX_ASKS, KEEP_MS } from "./state.js";
-import { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage } from "./parse.js";
+import { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessages } from "./parse.js";
 export { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessage, parseCodexMessage } from "./parse.js";
 const MAX_CHECKED = 300;
 // The card shown when neither the Claude Code nor the Codex CLI is on the machine.
@@ -217,14 +217,26 @@ export class Engine {
         const r = await hc(["read", t.address, "--json", "--lines", "100"]);
         if (r.code !== 0) { this.debug(`${key} read failed: ${r.stderr}`); return; }
         const text = JSON.parse(r.stdout).text ?? "";
-        const { message, hasQuestion } = parseLastMessage(text, reportOf(t)?.app ?? agent?.app ?? null);
-        this.debug(`${key} message ${message.length} chars, question=${hasQuestion}`);
-        if (!hasQuestion || message.length < 8) return;
-        // Not questions for the person: a login prompt or an API error the agent printed.
-        if (/API Error|Please run \/login|rate limit/i.test(message)) { this.debug(`${key} skipped: error text`); return; }
-        const model = normalize(await this.classify(message, { app: reportOf(t)?.app ?? agent?.app, program: agent?.program, msg: "" }, "message"));
-        this.debug(`${key} model: ${JSON.stringify(model)}`);
-        if (!model || !model.asks || model.confidence < 0.6) return;
+        const app = reportOf(t)?.app ?? agent?.app ?? null;
+        // Newest turn first. A turn the engine never saw finish (a wake-up started right after it)
+        // may hold a question nobody has answered; at most three turns are tried.
+        const last = parseLastMessage(text, app);
+        const turns = app === "codex" ? [last] : parseClaudeMessages(text).reverse().filter((m) => m.hasQuestion).slice(0, 3);
+        if (!turns.length) turns.push(last);
+        let message = "", model = null;
+        for (const turn of turns) {
+          this.debug(`${key} message ${turn.message.length} chars, question=${turn.hasQuestion}`);
+          if (!turn.hasQuestion || turn.message.length < 8) continue;
+          // Not questions for the person: a login prompt or an API error the agent printed.
+          if (/API Error|Please run \/login|rate limit/i.test(turn.message)) { this.debug(`${key} skipped: error text`); continue; }
+          // The same question seen again after a wake-up is the card already on screen.
+          const raw = turn.message.slice(-3000);
+          if (readState().asks.some((a) => a.address === t.address && (a.state === "pending" || a.state === "sending") && a.raw === raw)) { this.debug(`${key} skipped: card already open`); return; }
+          const m = normalize(await this.classify(turn.message, { app, program: agent?.program, msg: "" }, "message"));
+          this.debug(`${key} model: ${JSON.stringify(m)}`);
+          if (m && m.asks && m.confidence >= 0.6) { message = turn.message; model = m; break; }
+        }
+        if (!model) return;
         const now = Date.now();
         const ask = {
           id: key, address: t.address, pane: agent?.pane ?? null, space: agent?.space ?? t.labels?.["herdr.space"] ?? null,

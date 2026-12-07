@@ -155,38 +155,46 @@ export function parseLastMessage(text, app = null) {
   return r.message || app ? r : parseCodexMessage(text);
 }
 
-export function parseClaudeMessage(text) {
+// The turns the agent has finished since the person last sent a prompt, oldest first. Background
+// wake-ups print their own "✻ … done" footer without a new prompt, so one prompt can be followed
+// by several turns; only the last is what the agent said most recently, but an earlier one may
+// hold a question nobody has answered yet.
+export function parseClaudeMessages(text) {
   const lines = (text ?? "").replace(/\r/g, "").split("\n");
   let start = -1;
   for (let i = lines.length - 1; i >= 0; i--) if (sentPrompt(lines, i)) { start = i; break; }
-  if (start < 0) return { message: "", hasQuestion: false };
+  if (start < 0) return [];
   // Skip the prompt's own continuation lines.
   let i = start + 1;
   while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*[⏺•·✻✢✶✽*]/.test(lines[i])) i++;
-  // Background wake-ups print their own "✻ … done" footer without a new prompt: the turn that
-  // just finished is the one between the last footer and the one before it, not the first.
   const FOOTER = /^[✻✢✶✽*]\s.*·\s*(done|idle)/;
   let end = lines.length;
   for (let k = i; k < lines.length; k++) if (RULE.test(lines[k]) || /^❯/.test(lines[k])) { end = k; break; }
-  let last = -1;
-  for (let k = i; k < end; k++) if (FOOTER.test(lines[k])) last = k;
-  if (last >= 0) {
-    for (let k = last - 1; k >= i; k--) if (FOOTER.test(lines[k])) { i = k + 1; break; }
-  }
-  const out = [];
-  let skipDialog = false;
-  for (; i < lines.length; i++) {
-    const l = lines[i];
-    if (FOOTER.test(l) || RULE.test(l) || /^❯/.test(l)) break;
-    if (/^\s*(⎿|Searched for|Read \d|Ran \d|Listed \d|Wrote \d|Edited \d)/.test(l)) continue;
-    // A dialog the person answered or declined leaves "⏺ User declined to answer questions" and
-    // the questions under it on screen: not something the agent is asking now.
-    if (/^[⏺●]\s+User (declined|answered)/.test(l)) { skipDialog = true; continue; }
-    if (skipDialog && /^\s{2,}/.test(l)) continue;
-    skipDialog = false;
-    if (/^[⏺•]\s+(Write|Read|Bash|Edit|Grep|Glob|Update|Search|Task)\(/.test(l)) continue;
-    out.push(l.replace(/^[⏺•]\s+/, "").trimEnd());
-  }
-  const message = out.join("\n").trim();
-  return { message, hasQuestion: /\?(\s|$)/.test(message) };
+  // Each chunk runs up to a footer; text after the last footer (a recap) belongs to no turn.
+  const chunks = [];
+  let from = i;
+  for (let k = i; k < end; k++) if (FOOTER.test(lines[k])) { chunks.push([from, k]); from = k + 1; }
+  if (!chunks.length) chunks.push([i, end]);
+  return chunks.map(([a, z]) => {
+    const out = [];
+    let skipDialog = false;
+    for (let k = a; k < z; k++) {
+      const l = lines[k];
+      if (/^\s*(⎿|Searched for|Read \d|Ran \d|Listed \d|Wrote \d|Edited \d)/.test(l)) continue;
+      // A dialog the person answered or declined leaves "⏺ User declined to answer questions" and
+      // the questions under it on screen: not something the agent is asking now.
+      if (/^[⏺●]\s+User (declined|answered)/.test(l)) { skipDialog = true; continue; }
+      if (skipDialog && /^\s{2,}/.test(l)) continue;
+      skipDialog = false;
+      if (/^[⏺•]\s+(Write|Read|Bash|Edit|Grep|Glob|Update|Search|Task)\(/.test(l)) continue;
+      out.push(l.replace(/^[⏺•]\s+/, "").trimEnd());
+    }
+    const message = out.join("\n").trim();
+    return { message, hasQuestion: /\?(\s|$)/.test(message) };
+  });
+}
+
+// The most recent turn: what a finished turn said.
+export function parseClaudeMessage(text) {
+  return parseClaudeMessages(text).at(-1) ?? { message: "", hasQuestion: false };
 }
