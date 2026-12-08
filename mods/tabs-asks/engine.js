@@ -3,9 +3,10 @@
 // report parsers live in parse.js (no Herdr import), so they can be tested with plain Node.
 import { terminals, agents, focused, hc, exec, notify, appHome } from "herdr";
 import { readState, update, hash, statusOf, reportOf, msgOf, agentName, wizardOn, declinedOn, logAnswer, MAX_ASKS, KEEP_MS } from "./state.js";
-import { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessages } from "./parse.js";
+import { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessages, isWaiting } from "./parse.js";
 export { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessage, parseCodexMessage } from "./parse.js";
 const MAX_CHECKED = 300;
+const PEEK_MS = 10000;
 // The card shown when neither the Claude Code nor the Codex CLI is on the machine.
 export const NOTICE_ID = "notice:no-classifier";
 export const NOTICE_TEXT = "Asks reads plain-text questions with the Claude Code or Codex CLI, and neither is on this machine. Only those two agents are supported for now; dialogs still work. More agents are coming: ask for yours at github.com/sachin-philip/herdr-agent-ask/issues.";
@@ -15,7 +16,7 @@ const noticeAsk = (now) => ({ id: NOTICE_ID, notice: true, address: null, pane: 
 const one = (s) => (s ?? "").replace(/\s+/g, " ").trim();
 
 export class Engine {
-  constructor() { this.config = null; this.enriching = new Set(); this.notified = new Set(); this.checking = new Set(); this.started = false; }
+  constructor() { this.config = null; this.peeked = new Map(); this.enriching = new Set(); this.notified = new Set(); this.checking = new Set(); this.started = false; }
 
   // Called every two seconds and from render: agents() is live, so a blocked agent is seen at once.
   tick(cx) {
@@ -23,7 +24,7 @@ export class Engine {
     const live = terminals().filter((t) => t.state === "live");
     const byAddress = new Map(live.map((t) => [t.address, t]));
     const list = agents();
-    const fresh = [], stopped = [], toCheck = [], healed = [];
+    const fresh = [], stopped = [], toCheck = [], toPeek = [], healed = [];
     update((s) => {
       for (const t of live) {
         if (statusOf(t) !== "blocked") continue;
@@ -95,6 +96,7 @@ export class Engine {
         if (a.state !== "pending") continue;
         const gone = !t ? "Agent closed"
           : a.stopped ? (st === "error" && (t.turn ?? 0) === (a.turn ?? 0) ? null : "Continued in terminal")
+          : a.waiting ? null
           : a.delivery === "send" ? ((st === "idle" || st === "done") && (t.turn ?? 0) === (a.turn ?? 0) ? null : "Answered in terminal")
           : st !== "blocked" || msgOf(t) !== a.msg ? "Resolved in terminal" : null;
         if (!gone) { delete a.gone_since; continue; }
@@ -107,6 +109,9 @@ export class Engine {
       const checked = new Set(s.checked);
       if (this.config && this.config.trailing_questions !== false && this.config.classify !== "off") for (const t of live) {
         const st = statusOf(t);
+        // Herdr reports a Claude Code that has asked its question and is only waiting on background
+        // agents as working, so it never goes idle: read its screen now and then instead.
+        if (st === "working" && t.agent === "claude-code" && this.started && now - (this.peeked.get(t.address) ?? 0) >= PEEK_MS) { this.peeked.set(t.address, now); toPeek.push(t); continue; }
         if (st !== "done" && st !== "idle") continue;
         const key = `${t.address}:p:${t.turn ?? 0}`;
         if (checked.has(key) || s.asks.some((a) => a.id === key)) continue;
@@ -120,6 +125,7 @@ export class Engine {
     if (this.config) this.started = true;
     for (const a of healed) logAnswer(a, this.config, a.answered_at, "picked up late");
     for (const t of toCheck) this.checkTurn(t, list.find((x) => x.address === t.address) ?? null, cx);
+    for (const t of toPeek) this.checkTurn(t, list.find((x) => x.address === t.address) ?? null, cx, true);
     for (const ask of stopped) if (this.config?.toast && this.toastable(ask.address)) notify({ title: `${ask.agent} stopped`, body: ask.question, level: "warning", timeout: 5000, action: { name: "tabs-asks.open" } });
     for (const ask of fresh) {
       if (ask.kind !== "STOPPED") this.enrich(ask.id, cx);
@@ -208,10 +214,14 @@ export class Engine {
   }
 
   // Read the finished turn; if it ends asking the person something, make a QUESTION card.
-  checkTurn(t, agent, cx) {
-    const key = `${t.address}:p:${t.turn ?? 0}`;
-    if (this.checking.has(key)) return;
-    this.checking.add(key);
+  // `peek`: the terminal is still "working" (background agents). Its screen is read and the turn
+  // only checked when it ends in "✻ Waiting for N background …"; the question's text names the
+  // check (`:w:<hash>`), since the turn number does not change while the agent waits.
+  checkTurn(t, agent, cx, peek = false) {
+    let key = `${t.address}:p:${t.turn ?? 0}`;
+    const guard = peek ? `${t.address}:peek` : key;
+    if (this.checking.has(guard)) return;
+    this.checking.add(guard);
     cx.spawn(async (cx) => {
       try {
         const r = await hc(["read", t.address, "--json", "--lines", "100"]);
@@ -223,6 +233,17 @@ export class Engine {
         const last = parseLastMessage(text, app);
         const turns = app === "codex" ? [last] : parseClaudeMessages(text).reverse().filter((m) => m.hasQuestion).slice(0, 3);
         if (!turns.length) turns.push(last);
+        // A card made while the agent waited on background work stays up until its question leaves
+        // the screen (the person answered in the terminal); wake-ups do not end it.
+        const onScreen = new Set(turns.filter((m) => m.hasQuestion).map((m) => m.message.slice(-3000)));
+        update((s) => { for (const a of s.asks) if (a.waiting && a.address === t.address && a.state === "pending" && !onScreen.has(a.raw)) { a.state = "stale"; a.note = "Answered in terminal"; a.ended_at = Date.now(); } });
+        if (peek) {
+          if (!isWaiting(text) || !turns[0].hasQuestion) return;
+          key = `${t.address}:w:${hash(turns[0].message.slice(-3000))}`;
+          let seen = false;
+          update((s) => { s.checked ??= []; if (s.checked.includes(key) || s.asks.some((a) => a.id === key)) seen = true; else s.checked.push(key); });
+          if (seen) return;
+        }
         let message = "", model = null;
         for (const turn of turns) {
           this.debug(`${key} message ${turn.message.length} chars, question=${turn.hasQuestion}`);
@@ -247,13 +268,13 @@ export class Engine {
           kind: "QUESTION", question: model.question, options: model.options.map((label, i) => ({ n: i + 1, label, detail: "" })), recommended: model.recommended,
           questions: (model.questions ?? []).map((q) => ({ text: q.text, options: q.options.map((label, i) => ({ n: i + 1, label, detail: "" })), recommended: q.recommended })),
           context: model.context, raw: message.slice(-3000), source: "model", confidence: model.confidence, enriched: true,
-          answer: null, answered_at: null, error: null, note: null,
+          answer: null, answered_at: null, error: null, note: null, waiting: peek,
         };
         let added = false;
         update((s) => { if (!s.asks.some((a) => a.id === key)) { s.asks.unshift(ask); added = true; } });
         if (added && this.config?.toast && this.toastable(t.address)) notify({ title: `${ask.agent} is asking`, body: ask.question, level: "warning", timeout: 5000, action: { name: "tabs-asks.open" } });
       } catch {}
-      finally { this.checking.delete(key); cx.notify(); }
+      finally { this.checking.delete(guard); cx.notify(); }
     });
   }
 

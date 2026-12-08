@@ -163,8 +163,12 @@ export function parseClaudeMessages(text) {
   const lines = (text ?? "").replace(/\r/g, "").split("\n");
   let start = -1;
   for (let i = lines.length - 1; i >= 0; i--) if (sentPrompt(lines, i)) { start = i; break; }
-  if (start < 0) return [];
-  const FOOTER = /^[✻✢✶✽*]\s.*·\s*(done|idle)/;
+  // A long run (background agents) pushes the last prompt out of the lines read; the whole
+  // window is then since that prompt. Only for a Claude Code screen: it prints agent text as "⏺".
+  if (start < 0 && !lines.some((l) => /^⏺\s/.test(l))) return [];
+  // "✻ Baked for 2m · done", and "✻ Waiting for 4 background agents to finish": with background
+  // work running Claude Code prints the second where the first would go, and the turn is over.
+  const FOOTER = /^[✻✢✶✽*]\s.*·\s*(done|idle)|^[✻✢✶✽*]\s+Waiting for \d+ background/;
   // Skip the prompt's own continuation lines up to the agent's first line. A pasted prompt has
   // blank and unindented lines of its own, so indentation alone does not mark where it ends.
   let i = start + 1;
@@ -193,6 +197,19 @@ export function parseClaudeMessages(text) {
     const message = out.join("\n").trim();
     return { message, hasQuestion: /\?(\s|$)/.test(message) };
   });
+}
+
+// True when the agent has said its piece and is only waiting on background work: the last footer
+// is "✻ Waiting for N background …" and the agent printed nothing after it. Herdr reports such a
+// terminal as working, so the engine reads its screen instead of waiting for it to go idle.
+export function isWaiting(text) {
+  const lines = (text ?? "").replace(/\r/g, "").split("\n");
+  // From the bottom up: the input box and the status rows under it are indented or not agent output.
+  for (let k = lines.length - 1; k >= 0; k--) {
+    if (/^[✻✢✶✽*]\s+Waiting for \d+ background/.test(lines[k])) return true;
+    if (/^[⏺●•]\s/.test(lines[k]) || /^[✻✢✶✽*]\s/.test(lines[k])) return false;
+  }
+  return false;
 }
 
 // The most recent turn: what a finished turn said.

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { parseLastMessage, parseClaudeMessage, parseClaudeMessages, parseCodexMessage, parseScreen, parseReport, normalize } from "../mods/tabs-asks/parse.js";
+import { parseLastMessage, parseClaudeMessage, parseClaudeMessages, isWaiting, parseCodexMessage, parseScreen, parseReport, normalize } from "../mods/tabs-asks/parse.js";
 
 const fixture = (name) => fs.readFileSync(new URL(`./fixtures/${name}.txt`, import.meta.url), "utf8");
 
@@ -119,4 +119,28 @@ test("Claude Code: a multi-paragraph prompt (a paste with blank lines) is not th
   assert.equal(r.hasQuestion, false, "the question inside the person's paste is not the agent asking");
   assert.match(r.message, /Nothing is pending/);
   assert.doesNotMatch(r.message, /Should I keep waiting/);
+});
+
+test("Claude Code: a question followed by '✻ Waiting for N background agents' is a finished turn", () => {
+  const screen = fixture("claude-waiting-background");
+  const r = parseClaudeMessage(screen);
+  assert.equal(r.hasQuestion, true);
+  assert.match(r.message, /Should I run the count on node a\?/);
+  assert.match(r.message, /2\. No, skip this count/);
+  assert.doesNotMatch(r.message, /Waiting for/, "the footer is dropped");
+  assert.equal(isWaiting(screen), true);
+});
+
+test("Claude Code: isWaiting is false while the agent is still printing after the footer", () => {
+  const screen = fixture("claude-waiting-background");
+  assert.equal(isWaiting(screen.replace("\n\n    ", "\n\n    ").replace(/(✻ Waiting for 3 background agents to finish\n)/, "$1\n⏺ Bash(ls)\n")), false);
+  assert.equal(isWaiting(fixture("claude-question")), false, "a '· done' footer is not a wait");
+});
+
+test("Claude Code: the turn is read when the last prompt has scrolled out of the lines read", () => {
+  const screen = fixture("claude-waiting-background").replace(/^❯ Run the nightly[^\n]*\n\n/, "");
+  const r = parseClaudeMessage(screen);
+  assert.equal(r.hasQuestion, true);
+  assert.match(r.message, /Should I run the count on node a\?/);
+  assert.deepEqual(parseClaudeMessages("some shell output\nno agent here\n"), [], "a screen with no agent text yields no turn");
 });
