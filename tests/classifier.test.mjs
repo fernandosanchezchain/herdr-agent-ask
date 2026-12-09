@@ -104,7 +104,8 @@ test("a turn that ended in a question while a background shell runs gets a card"
   const run = async (msg) => {
     resetHerdr(); machine({ claude: true });
     H.hc = async (args) => args[0] === "read" ? { code: 0, stdout: JSON.stringify({ text: screen }), stderr: "" } : { code: 1, stdout: "", stderr: "" };
-    H.terminals = [{ address: "t1", agent: "claude-code", state: "live", status: { app: "claude-code", state: "working", msg }, turn: 7, labels: {} }];
+    // The shape terminals() gives a mod (logged live 2026-12-09): status a word, the report beside it, no `agent`.
+    H.terminals = [{ address: "t1", state: "live", status: "working", report: { app: "claude-code", state: "working", msg }, turn: 7, labels: {} }];
     const e = engine({ toast: false });
     e.tick(cx); e.peeked.clear(); cx.last = null; e.tick(cx); await cx.last;
     return readState().asks.filter((a) => a.state === "pending");

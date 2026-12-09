@@ -6,6 +6,8 @@ import { readState, update, hash, statusOf, reportOf, msgOf, agentName, wizardOn
 import { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessages, isWaiting, endedOnScreen } from "./parse.js";
 export { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessage, parseCodexMessage } from "./parse.js";
 const MAX_CHECKED = 300;
+// Bumped by hand when the engine changes, so asks.log names the build that is running.
+const ENGINE_BUILD = "2026-12-09 peek-gate";
 const TOAST_MS = 24 * 3600 * 1000;
 const TOAST_CLOSES = new Set(["sending", "delivered", "dismissed"]);
 const PEEK_MS = 10000;
@@ -117,8 +119,9 @@ export class Engine {
       if (this.config && this.config.trailing_questions !== false && this.config.classify !== "off") for (const t of live) {
         const st = statusOf(t);
         // Herdr reports a Claude Code that has asked its question and is only waiting on background
-        // agents as working, so it never goes idle: read its screen now and then instead.
-        if (st === "working" && t.agent === "claude-code" && this.started && now - (this.peeked.get(t.address) ?? 0) >= PEEK_MS) { this.peeked.set(t.address, now); toPeek.push(t); continue; }
+        // agents or shells as working, so it never goes idle: read its screen now and then instead.
+        // terminals() has no `agent` field: the app is in the report.
+        if (st === "working" && (reportOf(t)?.app ?? t.agent) === "claude-code" && this.started && now - (this.peeked.get(t.address) ?? 0) >= PEEK_MS) { this.peeked.set(t.address, now); toPeek.push(t); continue; }
         if (st !== "done" && st !== "idle") continue;
         const key = `${t.address}:p:${t.turn ?? 0}`;
         if (checked.has(key) || s.asks.some((a) => a.id === key)) continue;
@@ -134,6 +137,8 @@ export class Engine {
       const kept = new Set(rest);
       s.asks = s.asks.filter((a) => open(a) || kept.has(a));
     });
+    // One line per load (a save reloads the mod), so asks.log shows which build is running.
+    if (this.config && !this.started) this.debug(`engine started (${ENGINE_BUILD})`);
     if (this.config) this.started = true;
     this.retractToasts();
     for (const a of healed) logAnswer(a, this.config, a.answered_at, "picked up late");
@@ -276,6 +281,7 @@ export class Engine {
           let seen = false;
           update((s) => { s.checked ??= []; if (s.checked.includes(key) || s.asks.some((a) => a.id === key)) seen = true; else s.checked.push(key); });
           if (seen) return;
+          this.debug(`${key} peek: ${shells ? "background shell" : "background agents"}, turn ended on screen`);
         }
         let message = "", model = null;
         for (const turn of turns) {
@@ -306,7 +312,7 @@ export class Engine {
         let added = false;
         update((s) => { if (!s.asks.some((a) => a.id === key)) { s.asks.unshift(ask); added = true; } });
         if (added && this.config?.toast && this.toastable(t.address)) this.toast(ask, `${ask.agent} is asking`, ask.question);
-      } catch {}
+      } catch (e) { this.debug(`${key} check failed: ${e?.message ?? e}`); }
       finally { this.checking.delete(guard); cx.notify(); }
     });
   }
