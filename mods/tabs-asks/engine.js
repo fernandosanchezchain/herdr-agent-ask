@@ -3,7 +3,7 @@
 // report parsers live in parse.js (no Herdr import), so they can be tested with plain Node.
 import { terminals, agents, focused, hc, exec, notify, closeOverlay, appHome } from "herdr";
 import { readState, update, hash, statusOf, reportOf, msgOf, agentName, wizardOn, declinedOn, logAnswer, MAX_ASKS, KEEP_MS } from "./state.js";
-import { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessages, isWaiting } from "./parse.js";
+import { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessages, isWaiting, endedOnScreen } from "./parse.js";
 export { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessage, parseCodexMessage } from "./parse.js";
 const MAX_CHECKED = 300;
 const TOAST_MS = 24 * 3600 * 1000;
@@ -268,7 +268,10 @@ export class Engine {
         const onScreen = new Set(turns.filter((m) => m.hasQuestion).map((m) => m.message.slice(-3000)));
         update((s) => { for (const a of s.asks) if (a.waiting && !a.moved_on && a.address === t.address && a.state === "pending" && !onScreen.has(a.raw)) movedOn(a, Date.now()); });
         if (peek) {
-          if (!isWaiting(text) || !turns[0].hasQuestion) return;
+          // Background agents print "Waiting for N background"; a background shell leaves a done footer
+          // while the report says "N shell(s) still running".
+          const shells = /\b\d+ shells? still running\b/.test(msgOf(t)) && endedOnScreen(text);
+          if (!(isWaiting(text) || shells) || !turns[0].hasQuestion) return;
           key = `${t.address}:w:${hash(turns[0].message.slice(-3000))}`;
           let seen = false;
           update((s) => { s.checked ??= []; if (s.checked.includes(key) || s.asks.some((a) => a.id === key)) seen = true; else s.checked.push(key); });

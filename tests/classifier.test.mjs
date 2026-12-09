@@ -3,6 +3,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { Engine, NOTICE_ID } from "../mods/tabs-asks/engine.js";
+import fs from "node:fs";
 import { readState } from "../mods/tabs-asks/state.js";
 import { resetHerdr } from "./herdr-stub.mjs";
 
@@ -93,4 +94,25 @@ test("the notice survives the engine's tick and goes once a CLI turns up", async
   machine({ claude: true });
   await engine().backend();
   assert.equal(readState().asks.some((a) => a.id === NOTICE_ID), false, "gone once claude is found");
+});
+
+test("a turn that ended in a question while a background shell runs gets a card", async () => {
+  machine({ claude: true });
+  const screen = fs.readFileSync(new URL("./fixtures/claude-shell-still-running.txt", import.meta.url), "utf8");
+  H.hc = async (args) => args[0] === "read" ? { code: 0, stdout: JSON.stringify({ text: screen }), stderr: "" } : { code: 1, stdout: "", stderr: "" };
+  const cx = { notify() {}, spawn: (fn) => (cx.last = fn(cx)), timer: { after() {}, every() {} } };
+  const run = async (msg) => {
+    resetHerdr(); machine({ claude: true });
+    H.hc = async (args) => args[0] === "read" ? { code: 0, stdout: JSON.stringify({ text: screen }), stderr: "" } : { code: 1, stdout: "", stderr: "" };
+    H.terminals = [{ address: "t1", agent: "claude-code", state: "live", status: { app: "claude-code", state: "working", msg }, turn: 7, labels: {} }];
+    const e = engine({ toast: false });
+    e.tick(cx); e.peeked.clear(); cx.last = null; e.tick(cx); await cx.last;
+    return readState().asks.filter((a) => a.state === "pending");
+  };
+  const [card, ...rest] = await run("1 shell still running");
+  assert.equal(rest.length, 0);
+  assert.match(card.id, /^t1:w:/);
+  assert.equal(card.waiting, true);
+  assert.equal(card.question, "Tabs or spaces?");
+  assert.deepEqual(await run("Reading files"), [], "working without a background shell: no card");
 });

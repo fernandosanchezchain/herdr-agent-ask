@@ -212,6 +212,19 @@ export function isWaiting(text) {
   return false;
 }
 
+// True when the screen shows a finished turn: the agent's last line is a "✻ … · done" footer, with
+// no prompt sent after it. Claude Code ends a turn that way while a background shell it started is
+// still running, and Herdr keeps reporting that terminal as working ("1 shell still running").
+export function endedOnScreen(text) {
+  const lines = (text ?? "").replace(/\r/g, "").split("\n");
+  for (let k = lines.length - 1; k >= 0; k--) {
+    if (sentPrompt(lines, k)) return false;
+    if (/^[✻✢✶✽*]\s.*·\s*done\b/.test(lines[k])) return true;
+    if (/^[⏺●•]\s/.test(lines[k]) || /^[✻✢✶✽*]\s/.test(lines[k])) return false;
+  }
+  return false;
+}
+
 // The most recent turn: what a finished turn said.
 export function parseClaudeMessage(text) {
   return parseClaudeMessages(text).at(-1) ?? { message: "", hasQuestion: false };

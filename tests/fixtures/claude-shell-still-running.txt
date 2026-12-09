@@ -1,0 +1,21 @@
+❯ 1. Yes, after the live test (Recommended)
+
+⏺ Your answer arrived mid-turn: I'll look into the miss.
+
+  Ran 1 shell command
+
+⏺ Moved-on question cards now never expire: they stay until you answer or dismiss them.
+
+  Separately, the 12:54 miss: the parser read 205 characters of a finished turn and found no question.
+
+  Should I look into that miss next?
+
+  1. Yes, after the live test (Recommended)
+  2. No, leave it
+
+✻ Cogitated for 52s · done 1:14 PM
+
+────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · 1 shell still running

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { parseLastMessage, parseClaudeMessage, parseClaudeMessages, isWaiting, parseCodexMessage, parseScreen, parseReport, normalize } from "../mods/tabs-asks/parse.js";
+import { parseLastMessage, parseClaudeMessage, parseClaudeMessages, isWaiting, endedOnScreen, parseCodexMessage, parseScreen, parseReport, normalize } from "../mods/tabs-asks/parse.js";
 
 const fixture = (name) => fs.readFileSync(new URL(`./fixtures/${name}.txt`, import.meta.url), "utf8");
 
@@ -143,4 +143,16 @@ test("Claude Code: the turn is read when the last prompt has scrolled out of the
   assert.equal(r.hasQuestion, true);
   assert.match(r.message, /Should I run the count on node a\?/);
   assert.deepEqual(parseClaudeMessages("some shell output\nno agent here\n"), [], "a screen with no agent text yields no turn");
+});
+
+test("Claude Code: a turn that ended while a background shell runs is ended on screen", () => {
+  const screen = fixture("claude-shell-still-running");
+  assert.equal(endedOnScreen(screen), true);
+  assert.equal(isWaiting(screen), false, "not the background-agents footer");
+  const r = parseClaudeMessage(screen);
+  assert.equal(r.hasQuestion, true);
+  assert.match(r.message, /Should I look into that miss next\?/);
+  assert.equal(endedOnScreen(screen.replace("✻ Cogitated for 52s · done 1:14 PM\n", "✻ Cogitated for 52s · done 1:14 PM\n\n⏺ Bash(ls)\n")), false, "the agent printed after the footer");
+  assert.equal(endedOnScreen(screen.replace("✻ Cogitated for 52s · done 1:14 PM\n", "✻ Cogitated for 52s · done 1:14 PM\n\n❯ do the next thing\n")), false, "a prompt was sent after it");
+  assert.equal(endedOnScreen(screen.replace("· done 1:14 PM", "(52s · ↓ 2.9k tokens)")), false, "a spinner, not a footer");
 });
