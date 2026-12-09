@@ -16,6 +16,10 @@ const noticeAsk = (now) => ({ id: NOTICE_ID, notice: true, address: null, pane: 
   detected_at: now, state: "pending", kind: "NOTICE", question: NOTICE_TEXT, options: [], recommended: null, context: "", raw: "", source: "none", confidence: 1, enriched: true,
   answer: null, answered_at: null, error: null, note: null });
 const one = (s) => (s ?? "").replace(/\s+/g, " ").trim();
+// A prose question (answered by a message, not a key) outlives its turn: when the terminal moves
+// on, the card stays waiting, and an answer from it goes to the agent as a new message.
+const prose = (a) => a.delivery === "send" && !a.stopped;
+const movedOn = (a, now) => { a.moved_on ??= now; a.note = "Terminal moved on"; delete a.gone_since; };
 
 export class Engine {
   constructor() { this.config = null; this.peeked = new Map(); this.enriching = new Set(); this.notified = new Set(); this.checking = new Set(); this.toasts = new Map(); this.started = false; }
@@ -38,7 +42,7 @@ export class Engine {
           if (known.state === "stale") { known.state = "pending"; known.note = null; delete known.ended_at; }
           continue;
         }
-        for (const a of s.asks) if (a.address === t.address && a.state === "pending") { a.state = "stale"; a.note = "Resolved in terminal"; a.ended_at = now; }
+        for (const a of s.asks) if (a.address === t.address && a.state === "pending") { if (prose(a)) movedOn(a, now); else { a.state = "stale"; a.note = "Resolved in terminal"; a.ended_at = now; } }
         const agent = list.find((x) => x.address === t.address) ?? null;
         const report = reportOf(t), parsed = parseReport(report);
         const ask = {
@@ -62,7 +66,7 @@ export class Engine {
         if (statusOf(t) !== "error") continue;
         const id = `${t.address}:e:${t.turn ?? 0}`;
         if (s.asks.some((a) => a.id === id)) continue;
-        for (const a of s.asks) if (a.address === t.address && a.state === "pending") { a.state = "stale"; a.note = "Resolved in terminal"; a.ended_at = now; }
+        for (const a of s.asks) if (a.address === t.address && a.state === "pending") { if (prose(a)) movedOn(a, now); else { a.state = "stale"; a.note = "Resolved in terminal"; a.ended_at = now; } }
         const agent = list.find((x) => x.address === t.address) ?? null;
         const ask = {
           id, address: t.address, pane: agent?.pane ?? null, space: agent?.space ?? t.labels?.["herdr.space"] ?? null,
@@ -96,6 +100,7 @@ export class Engine {
         }
         if (a.state === "sending") continue;
         if (a.state !== "pending") continue;
+        if (a.moved_on) { if (!t) { a.state = "stale"; a.note = "Agent closed"; a.ended_at = now; } continue; }
         const gone = !t ? "Agent closed"
           : a.stopped ? (st === "error" && (t.turn ?? 0) === (a.turn ?? 0) ? null : "Continued in terminal")
           : a.waiting ? null
@@ -103,7 +108,7 @@ export class Engine {
           : st !== "blocked" || msgOf(t) !== a.msg ? "Resolved in terminal" : null;
         if (!gone) { delete a.gone_since; continue; }
         a.gone_since ??= now;
-        if (now - a.gone_since >= 3000) { a.state = "stale"; a.note = gone; a.ended_at = now; delete a.gone_since; }
+        if (now - a.gone_since >= 3000) { if (t && prose(a)) movedOn(a, now); else { a.state = "stale"; a.note = gone; a.ended_at = now; delete a.gone_since; } }
       }
       // Finished turns: a turn the agent ended in prose may still be a question for the person.
       // Each (address, turn) is checked once; the first pass skips turns already idle when we started.
@@ -256,7 +261,7 @@ export class Engine {
         // A card made while the agent waited on background work stays up until its question leaves
         // the screen (the person answered in the terminal); wake-ups do not end it.
         const onScreen = new Set(turns.filter((m) => m.hasQuestion).map((m) => m.message.slice(-3000)));
-        update((s) => { for (const a of s.asks) if (a.waiting && a.address === t.address && a.state === "pending" && !onScreen.has(a.raw)) { a.state = "stale"; a.note = "Answered in terminal"; a.ended_at = Date.now(); } });
+        update((s) => { for (const a of s.asks) if (a.waiting && !a.moved_on && a.address === t.address && a.state === "pending" && !onScreen.has(a.raw)) movedOn(a, Date.now()); });
         if (peek) {
           if (!isWaiting(text) || !turns[0].hasQuestion) return;
           key = `${t.address}:w:${hash(turns[0].message.slice(-3000))}`;

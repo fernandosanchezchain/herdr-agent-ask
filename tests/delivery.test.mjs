@@ -129,3 +129,32 @@ test("the engine reads a wizard off the screen into the notice card", async () =
   assert.equal(c.wizard, true);
   assert.deepEqual(c.options, []);
 });
+
+test("the terminal moved on: a prose card stays waiting, a dialog card does not, a closed terminal ends it", () => {
+  agent();
+  card();
+  update((s) => { s.asks.push({ id: "t1:4:d", address: "t1", turn: 4, state: "pending", kind: "QUESTION", question: "Pick one", options: [{ n: 1, label: "A" }], msg: "Pick one", agent: "a" }); });
+  const e = Object.assign(new Engine(), { config: { classify: "off", toast: false } });
+  H.terminals[0].status.state = "working"; H.terminals[0].turn = 5;
+  e.tick(cx); clock += 3100; e.tick(cx);
+  assert.equal(state("t1:p:4").state, "pending");
+  assert.equal(state("t1:p:4").note, "Terminal moved on");
+  assert.ok(state("t1:p:4").moved_on);
+  assert.equal(state("t1:4:d").state, "stale", "a dialog that closed was answered in the terminal");
+  clock += 5 * 3600 * 1000; e.tick(cx);
+  assert.equal(state("t1:p:4").state, "pending", "hours later, still waiting");
+  H.terminals = [];
+  H.terminals.push({ address: "t2", state: "live", status: { app: "claude-code", state: "idle" }, turn: 1, labels: {} });
+  e.tick(cx);
+  assert.equal(state("t1:p:4").state, "stale");
+  assert.equal(state("t1:p:4").note, "Agent closed");
+});
+
+test("an answer from a card whose terminal moved on goes to the agent as a new message", async () => {
+  const a = agent("t1", { turn: 7 }); const ask = card("t1", 4); const p = panel();
+  update((s) => { Object.assign(s.asks[0], { moved_on: Date.now(), note: "Terminal moved on" }); });
+  p.sendText(state(ask.id), "Green", cx); await cx.last;
+  assert.equal(state(ask.id).state, "delivered");
+  assert.equal(state(ask.id).sent_turn, 7, "sent on the turn the terminal is on now");
+  assert.deepEqual(a.calls.filter((c) => c.startsWith("send")), ["send --json t1 Green"]);
+});

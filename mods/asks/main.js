@@ -136,7 +136,9 @@ export default class Asks extends View {
   // Free text into a dialog (Claude Code's question dialog takes typed text as its own answer) or to an idle agent.
   sendText(ask, text, cx) {
     const live = stillAsking(ask);
-    if (!live && !stillIdle(ask)) return this.set(ask.id, { state: "stale", note: ask.stopped ? "Continued in terminal" : ask.delivery === "send" ? "Answered in terminal" : "Resolved in terminal", ended_at: Date.now() });
+    // A prose question whose terminal moved on is answered with a new message to the agent.
+    const late = !live && !stillIdle(ask) && ask.delivery === "send" && !ask.stopped && Boolean(liveTerminal(ask.address));
+    if (!live && !late && !stillIdle(ask)) return this.set(ask.id, { state: "stale", note: ask.stopped ? "Continued in terminal" : ask.delivery === "send" ? "Answered in terminal" : "Resolved in terminal", ended_at: Date.now() });
     const sentTurn = liveTerminal(ask.address)?.turn ?? ask.turn ?? 0;
     this.set(ask.id, { state: "sending", answer: text, chosen: { text }, error: null, sent_turn: sentTurn, sent_at: Date.now() });
     this.other = null; this.input.set_value(""); this.otherText = "";
@@ -240,6 +242,7 @@ export default class Asks extends View {
         .when(Boolean(ask.context), (el) => el.cursor_pointer()
           .on_click((_e, cx) => { if (wide) this.openCtx.delete(ask.id); else this.openCtx.add(ask.id); cx.notify(); }))
         .when(Boolean(ask.context) && !wide, (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).hover((s) => s.text_color(t.muted)).child(ask.context))))
+      .when(Boolean(ask.moved_on), (el) => el.child(div().text_size(11).text_color(t.dim).child(`Terminal moved on (${age(now - ask.moved_on)}): an answer goes to the agent as a new message.`)))
       .child(div().w_full().text_size(13).text_color(t.foreground).child(ask.question || (ask.enriched ? "Needs you in the terminal" : "Reading the dialog…")))
       .when(ask.options.length > 0 && ask.kind !== "UNCLEAR", (el) => el.child(v_flex().w_full().gap(5).children(ask.options.map(option))))
       .when(questions.length > 1, (el) => el.child(v_flex().w_full().gap(4).children(questions.map((q, i) => {
