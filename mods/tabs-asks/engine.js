@@ -7,7 +7,7 @@ import { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseCla
 export { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessage, parseCodexMessage } from "./parse.js";
 const MAX_CHECKED = 300;
 // Bumped by hand when the engine changes, so asks.log names the build that is running.
-const ENGINE_BUILD = "2026-12-09 reread";
+const ENGINE_BUILD = "2026-12-09 dedupe";
 const TOAST_MS = 24 * 3600 * 1000;
 const TOAST_CLOSES = new Set(["sending", "delivered", "dismissed"]);
 const PEEK_MS = 10000;
@@ -131,6 +131,15 @@ export class Engine {
         toCheck.push(t);
       }
       if (s.checked.length > MAX_CHECKED) s.checked = s.checked.slice(-MAX_CHECKED);
+      // The same ask again from the same terminal (same question, or the same agent message under it):
+      // the newest copy stays, older ones still waiting or stale are dismissed, which closes their toasts.
+      const seen = new Set();
+      for (const a of [...s.asks].sort((x, y) => (y.detected_at ?? 0) - (x.detected_at ?? 0))) {
+        if (a.notice || a.state === "dismissed") continue;
+        const keys = [one(a.question).toLowerCase(), one(a.raw)].filter(Boolean).map((k, i) => `${a.address}\u0000${i}\u0000${k}`);
+        if (keys.some((k) => seen.has(k)) && (a.state === "pending" || a.state === "stale")) { a.state = "dismissed"; a.note = "Replaced by a newer copy"; a.ended_at = now; continue; }
+        for (const k of keys) seen.add(k);
+      }
       // Waiting cards stay until answered or dismissed, however many there are; the rest are cut to
       // the newest MAX_ASKS and kept for KEEP_MS.
       const open = (a) => a.state === "pending" || a.state === "sending";

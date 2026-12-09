@@ -168,3 +168,29 @@ test("waiting cards are never cut by the card limit; finished ones are", () => {
   assert.equal(state("t1:p:old")?.state, "pending", "the oldest card, waiting, is kept");
   assert.equal(readState().asks.filter((a) => a.state === "delivered").length, 60);
 });
+
+test("the same ask again: the newest copy stays, older waiting or stale copies and their toasts go", () => {
+  agent();
+  const t0 = Date.now();
+  const q = (id, address, state, ago, extra = {}) => ({ id, address, turn: 1, state, delivery: "send", kind: "QUESTION", question: "Retire the watch?", options: [], msg: "", agent: "a", detected_at: t0 - ago, ...extra });
+  update((s) => { s.asks = [
+    q("t1:p:3", "t1", "pending", 0),
+    q("t1:p:2", "t1", "pending", 1000, { question: "retire  the WATCH?", moved_on: t0 }),
+    q("t1:p:1", "t1", "stale", 2000, { note: "Agent closed" }),
+    q("t1:p:0", "t1", "delivered", 3000, { answered_at: t0 }),
+    q("t9:p:1", "t9", "pending", 500),
+    q("t1:p:9", "t1", "pending", 5000, { question: "Something else?" }),
+  ]; });
+  const e = Object.assign(new Engine(), { config: { classify: "off", toast: false } });
+  e.toast(state("t1:p:1"), "a is asking", "Retire the watch?");
+  e.toast(state("t1:p:3"), "a is asking", "Retire the watch?");
+  e.tick(cx);
+  assert.equal(state("t1:p:3").state, "pending", "the newest copy stays");
+  assert.equal(state("t1:p:2").state, "dismissed", "case and spacing do not make it a different ask");
+  assert.equal(state("t1:p:2").note, "Replaced by a newer copy");
+  assert.equal(state("t1:p:1").state, "dismissed", "a stale copy goes too");
+  assert.equal(state("t1:p:0").state, "delivered", "answered ones stay in the history");
+  assert.equal(state("t9:p:1").state, "pending", "another terminal's ask is its own");
+  assert.equal(state("t1:p:9").state, "pending", "a different question stays");
+  assert.deepEqual(H.closed, ["toast1"], "the old copy's toast closes, the newest one's stays");
+});
