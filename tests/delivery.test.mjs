@@ -194,3 +194,33 @@ test("the same ask again: the newest copy stays, older waiting or stale copies a
   assert.equal(state("t1:p:9").state, "pending", "a different question stays");
   assert.deepEqual(H.closed, ["toast1"], "the old copy's toast closes, the newest one's stays");
 });
+
+test("closing a card from the panel closes its toast at once: an answer, Dismiss, or an answer that found the dialog gone", async () => {
+  agent(); const p = panel();
+  const ask = card(); update((s) => { s.asks[0].toast = "o1"; });
+  p.sendText(state(ask.id), "Green", cx);
+  assert.deepEqual(H.closed, ["o1"], "on sending, before it is delivered");
+  await cx.last;
+  assert.equal(state(ask.id).state, "delivered");
+  assert.equal(state(ask.id).toast, undefined);
+  card("t1", 5); update((s) => { s.asks[0].toast = "o2"; });
+  p.set("t1:p:5", { state: "dismissed", ended_at: Date.now() });
+  assert.deepEqual(H.closed, ["o1", "o2"]);
+  update((s) => { s.asks = [{ id: "t1:4:d", address: "t1", turn: 4, state: "pending", kind: "QUESTION", question: "Pick", options: [{ n: 1, label: "A" }], msg: "Pick", agent: "a", toast: "o3" }]; });
+  p.answer(state("t1:4:d"), { n: 1, label: "A" }, cx);
+  assert.equal(state("t1:4:d").state, "stale", "the dialog was gone");
+  assert.deepEqual(H.closed, ["o1", "o2", "o3"]);
+  p.set("t1:4:d", { note: "x" });
+  assert.deepEqual(H.closed, ["o1", "o2", "o3"], "closed once");
+});
+
+test("after a reload the engine closes a toast it knows only from its card", () => {
+  agent();
+  card(); update((s) => { Object.assign(s.asks[0], { toast: "o7", state: "dismissed", ended_at: Date.now() }); });
+  const e = Object.assign(new Engine(), { config: { classify: "off", toast: false } });
+  e.tick(cx);
+  assert.deepEqual(H.closed, ["o7"]);
+  assert.equal(state("t1:p:4").toast, undefined);
+  e.tick(cx);
+  assert.deepEqual(H.closed, ["o7"], "closed once");
+});

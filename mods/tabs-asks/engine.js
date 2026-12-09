@@ -7,7 +7,7 @@ import { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseCla
 export { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessage, parseCodexMessage } from "./parse.js";
 const MAX_CHECKED = 300;
 // Bumped by hand when the engine changes, so asks.log names the build that is running.
-const ENGINE_BUILD = "2026-12-09 dedupe";
+const ENGINE_BUILD = "2026-12-09 toast-on-card";
 const TOAST_MS = 24 * 3600 * 1000;
 const TOAST_CLOSES = new Set(["sending", "delivered", "dismissed"]);
 const PEEK_MS = 10000;
@@ -225,17 +225,27 @@ export class Engine {
   // reading. notify() treats timeout: null as its 5 s default, so the timeout is a day.
   toast(ask, title, body) {
     const id = notify({ title, body, level: "warning", timeout: TOAST_MS, action: { name: "tabs-asks.open" } });
-    if (id) this.toasts.set(ask.id, id);
+    if (!id) return;
+    // On the card too, so the panel closes it the moment the card is acted on, and a reload keeps it.
+    this.toasts.set(ask.id, id);
+    update((s) => { const a = s.asks.find((x) => x.id === ask.id); if (a) a.toast = id; });
   }
   retractToasts() {
-    if (!this.toasts.size) return;
-    const states = new Map(readState().asks.map((a) => [a.id, a.state]));
+    const closed = new Set();
+    const close = (id) => { if (closed.has(id)) return; closed.add(id); try { closeOverlay(id); } catch (e) { this.debug(`close toast ${id}: ${e?.message ?? e}`); } };
+    const asks = readState().asks;
+    const states = new Map(asks.map((a) => [a.id, a.state]));
     for (const [askId, id] of this.toasts) {
       const st = states.get(askId);
       if (st && !TOAST_CLOSES.has(st)) continue;
       this.toasts.delete(askId);
-      try { closeOverlay(id); } catch (e) { this.debug(`close toast ${id}: ${e?.message ?? e}`); }
+      close(id);
     }
+    // Toasts posted before a reload are known only from their cards.
+    const done = asks.filter((a) => a.toast && TOAST_CLOSES.has(a.state));
+    if (!done.length) return;
+    for (const a of done) close(a.toast);
+    update((s) => { for (const a of s.asks) if (a.toast && TOAST_CLOSES.has(a.state)) delete a.toast; });
   }
   // A toast for the terminal the person is looking at is noise unless `notify_when_focused` says otherwise.
   toastable(address) { return this.config?.notify_when_focused === true || focused()?.terminal !== address; }

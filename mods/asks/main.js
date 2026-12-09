@@ -3,7 +3,7 @@
 // shared state and delivers answers with hc.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { spaces, focused, run, theme, hc, exec, nextCommand, appHome } from "herdr";
+import { spaces, focused, run, theme, hc, exec, nextCommand, appHome, closeOverlay } from "herdr";
 import { readState, update, stillAsking, stillIdle, liveTerminal, wizardOn, declinedOn, logAnswer, age, loadConfig } from "./state.js";
 
 // How long the panel waits for the agent to react to an answer. hc holds a paste or key
@@ -54,7 +54,12 @@ export default class Asks extends View {
     });
   }
 
-  set(id, patch) { update((s) => { const a = s.asks.find((x) => x.id === id); if (a) Object.assign(a, patch); }); }
+  // A card closed from the panel (an answer, Dismiss, a stale or failed answer) takes its toast with it.
+  set(id, patch) {
+    let toast = null;
+    update((s) => { const a = s.asks.find((x) => x.id === id); if (!a) return; Object.assign(a, patch); if (a.toast && a.state !== "pending") { toast = a.toast; delete a.toast; } });
+    if (toast) { try { closeOverlay(toast); } catch {} }
+  }
 
   // With `debug: true` in asks.json, delivery steps go to ~/.config/herdr-app/asks.log too.
   debug(line) {
@@ -317,7 +322,7 @@ export default class Asks extends View {
             .child(div().child("Answered")).child(div().child(String(done.length))).child(div().flex_1())
             // Clear: forget every finished card in this list (the scope shown), waiting ones stay.
             .child(div().id("asks-clear").px(6).h(18).flex().items_center().rounded(4).text_size(10.5).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
-              .on_click((_e, cx) => { cx.stop_propagation(); const ids = new Set(done.map((a) => a.id)); update((s) => { s.asks = s.asks.filter((a) => !ids.has(a.id)); }); cx.notify(); })
+              .on_click((_e, cx) => { cx.stop_propagation(); const ids = new Set(done.map((a) => a.id)); const toasts = []; update((s) => { for (const a of s.asks) if (ids.has(a.id) && a.toast) toasts.push(a.toast); s.asks = s.asks.filter((a) => !ids.has(a.id)); }); for (const id of toasts) { try { closeOverlay(id); } catch {} } cx.notify(); })
               .child("Clear"))
             .child(svg(`mods/workspace-chrome/chevron-${this.showAnswered ? "down" : "right"}.svg`).size(11).text_color(t.dim)))
           .when(this.showAnswered, (el) => el.children(done.slice(0, 30).map((a) => this.receipt(a, t, now)))))));
