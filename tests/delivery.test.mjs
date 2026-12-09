@@ -158,3 +158,13 @@ test("an answer from a card whose terminal moved on goes to the agent as a new m
   assert.equal(state(ask.id).sent_turn, 7, "sent on the turn the terminal is on now");
   assert.deepEqual(a.calls.filter((c) => c.startsWith("send")), ["send --json t1 Green"]);
 });
+
+test("waiting cards are never cut by the card limit; finished ones are", () => {
+  agent();
+  const done = Array.from({ length: 80 }, (_, i) => ({ id: `t1:x:${i}`, address: "t1", turn: 1, state: "delivered", answered_at: Date.now(), delivery: "send", agent: "a" }));
+  update((s) => { s.asks = [...done, { id: "t1:p:old", address: "t1", turn: 1, state: "pending", delivery: "send", kind: "QUESTION", question: "Old?", options: [], msg: "", agent: "a", moved_on: Date.now() }]; });
+  const e = Object.assign(new Engine(), { config: { classify: "off", toast: false } });
+  e.tick(cx);
+  assert.equal(state("t1:p:old")?.state, "pending", "the oldest card, waiting, is kept");
+  assert.equal(readState().asks.filter((a) => a.state === "delivered").length, 60);
+});

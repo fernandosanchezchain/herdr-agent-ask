@@ -127,7 +127,12 @@ export class Engine {
         toCheck.push(t);
       }
       if (s.checked.length > MAX_CHECKED) s.checked = s.checked.slice(-MAX_CHECKED);
-      s.asks = s.asks.filter((a) => a.state === "pending" || a.state === "sending" || now - (a.ended_at ?? a.answered_at ?? a.detected_at) < KEEP_MS).slice(0, MAX_ASKS);
+      // Waiting cards stay until answered or dismissed, however many there are; the rest are cut to
+      // the newest MAX_ASKS and kept for KEEP_MS.
+      const open = (a) => a.state === "pending" || a.state === "sending";
+      const rest = s.asks.filter((a) => !open(a) && now - (a.ended_at ?? a.answered_at ?? a.detected_at) < KEEP_MS).slice(0, MAX_ASKS);
+      const kept = new Set(rest);
+      s.asks = s.asks.filter((a) => open(a) || kept.has(a));
     });
     if (this.config) this.started = true;
     this.retractToasts();
