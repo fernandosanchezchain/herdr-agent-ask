@@ -1,11 +1,12 @@
 // Detection and understanding. Runs inside the tab bar mod because that copy is always
 // shown, so asks are found and counted before the panel is ever opened. The screen and
 // report parsers live in parse.js (no Herdr import), so they can be tested with plain Node.
-import { terminals, agents, focused, hc, exec, notify, appHome } from "herdr";
+import { terminals, agents, focused, hc, exec, notify, closeOverlay, appHome } from "herdr";
 import { readState, update, hash, statusOf, reportOf, msgOf, agentName, wizardOn, declinedOn, logAnswer, MAX_ASKS, KEEP_MS } from "./state.js";
 import { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessages, isWaiting } from "./parse.js";
 export { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessage, parseCodexMessage } from "./parse.js";
 const MAX_CHECKED = 300;
+const TOAST_MS = 24 * 3600 * 1000;
 const PEEK_MS = 10000;
 // The card shown when neither the Claude Code nor the Codex CLI is on the machine.
 export const NOTICE_ID = "notice:no-classifier";
@@ -16,7 +17,7 @@ const noticeAsk = (now) => ({ id: NOTICE_ID, notice: true, address: null, pane: 
 const one = (s) => (s ?? "").replace(/\s+/g, " ").trim();
 
 export class Engine {
-  constructor() { this.config = null; this.peeked = new Map(); this.enriching = new Set(); this.notified = new Set(); this.checking = new Set(); this.started = false; }
+  constructor() { this.config = null; this.peeked = new Map(); this.enriching = new Set(); this.notified = new Set(); this.checking = new Set(); this.toasts = new Map(); this.started = false; }
 
   // Called every two seconds and from render: agents() is live, so a blocked agent is seen at once.
   tick(cx) {
@@ -123,15 +124,16 @@ export class Engine {
       s.asks = s.asks.filter((a) => a.state === "pending" || a.state === "sending" || now - (a.ended_at ?? a.answered_at ?? a.detected_at) < KEEP_MS).slice(0, MAX_ASKS);
     });
     if (this.config) this.started = true;
+    this.retractToasts();
     for (const a of healed) logAnswer(a, this.config, a.answered_at, "picked up late");
     for (const t of toCheck) this.checkTurn(t, list.find((x) => x.address === t.address) ?? null, cx);
     for (const t of toPeek) this.checkTurn(t, list.find((x) => x.address === t.address) ?? null, cx, true);
-    for (const ask of stopped) if (this.config?.toast && this.toastable(ask.address)) notify({ title: `${ask.agent} stopped`, body: ask.question, level: "warning", timeout: 5000, action: { name: "tabs-asks.open" } });
+    for (const ask of stopped) if (this.config?.toast && this.toastable(ask.address)) this.toast(ask, `${ask.agent} stopped`, ask.question);
     for (const ask of fresh) {
       if (ask.kind !== "STOPPED") this.enrich(ask.id, cx);
       if (this.config?.toast !== false && !this.notified.has(ask.id) && this.toastable(ask.address)) {
         this.notified.add(ask.id);
-        notify({ title: `${ask.agent} is asking`, body: ask.question || "needs your input", level: "warning", timeout: 5000, action: { name: "tabs-asks.open" } });
+        this.toast(ask, `${ask.agent} is asking`, ask.question || "needs your input");
       }
     }
   }
@@ -192,6 +194,22 @@ export class Engine {
     });
   }
 
+  // A toast stays up until its card is no longer pending: answered, dismissed, or gone stale
+  // because the terminal moved on (a new turn, the agent working, the dialog closed). notify()
+  // treats timeout: null as its 5 s default, so the timeout is a day and the card closes it.
+  toast(ask, title, body) {
+    const id = notify({ title, body, level: "warning", timeout: TOAST_MS, action: { name: "tabs-asks.open" } });
+    if (id) this.toasts.set(ask.id, id);
+  }
+  retractToasts() {
+    if (!this.toasts.size) return;
+    const open = new Set(readState().asks.filter((a) => a.state === "pending").map((a) => a.id));
+    for (const [askId, id] of this.toasts) {
+      if (open.has(askId)) continue;
+      this.toasts.delete(askId);
+      try { closeOverlay(id); } catch (e) { this.debug(`close toast ${id}: ${e?.message ?? e}`); }
+    }
+  }
   // A toast for the terminal the person is looking at is noise unless `notify_when_focused` says otherwise.
   toastable(address) { return this.config?.notify_when_focused === true || focused()?.terminal !== address; }
 
@@ -272,7 +290,7 @@ export class Engine {
         };
         let added = false;
         update((s) => { if (!s.asks.some((a) => a.id === key)) { s.asks.unshift(ask); added = true; } });
-        if (added && this.config?.toast && this.toastable(t.address)) notify({ title: `${ask.agent} is asking`, body: ask.question, level: "warning", timeout: 5000, action: { name: "tabs-asks.open" } });
+        if (added && this.config?.toast && this.toastable(t.address)) this.toast(ask, `${ask.agent} is asking`, ask.question);
       } catch {}
       finally { this.checking.delete(guard); cx.notify(); }
     });

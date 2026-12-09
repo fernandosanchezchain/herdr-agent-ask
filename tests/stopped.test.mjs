@@ -72,3 +72,26 @@ test("a logged-out agent makes a STOPPED card without answers", () => {
   assert.equal(ask.options.length, 0);
   assert.equal(ask.enriched, true, "nothing to read off the screen");
 });
+
+test("a toast stays up while the terminal is quiet and goes when the card does", () => {
+  const real = Date.now;
+  let now = real();
+  Date.now = () => now;
+  try {
+    H.terminals = [terminal({ app: "claude-code", state: "error", msg: ERROR })];
+    const e = Object.assign(new Engine(), { config: { classify: "off", toast: true } });
+    e.tick(cx);
+    assert.equal(H.notices.length, 1);
+    assert.equal(H.notices[0].timeout, 24 * 3600 * 1000, "a day: the card closes it, not a timer");
+    for (let i = 0; i < 5; i++) { now += 60 * 60 * 1000; e.tick(cx); }
+    assert.deepEqual(H.closed, [], "five quiet hours later it is still up");
+    H.terminals = [terminal({ app: "claude-code", state: "working" }, 2)];
+    e.tick(cx);
+    assert.deepEqual(H.closed, [], "not at once: a report can lag");
+    now += 3100;
+    e.tick(cx);
+    assert.deepEqual(H.closed, ["toast1"]);
+    e.tick(cx);
+    assert.deepEqual(H.closed, ["toast1"], "closed once");
+  } finally { Date.now = real; }
+});
