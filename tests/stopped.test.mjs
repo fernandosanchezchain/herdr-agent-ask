@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { Engine } from "../mods/tabs-asks/engine.js";
 import { parseReport, parseLastMessage } from "../mods/tabs-asks/parse.js";
-import { readState, stillIdle } from "../mods/tabs-asks/state.js";
+import { readState, update, stillIdle } from "../mods/tabs-asks/state.js";
 import { resetHerdr } from "./herdr-stub.mjs";
 
 const H = globalThis.__herdr;
@@ -73,7 +73,7 @@ test("a logged-out agent makes a STOPPED card without answers", () => {
   assert.equal(ask.enriched, true, "nothing to read off the screen");
 });
 
-test("a toast stays up while the terminal is quiet and goes when the card does", () => {
+test("a toast stays up while the terminal is quiet, and after it moves on, until the card is dismissed", () => {
   const real = Date.now;
   let now = real();
   Date.now = () => now;
@@ -86,9 +86,10 @@ test("a toast stays up while the terminal is quiet and goes when the card does",
     for (let i = 0; i < 5; i++) { now += 60 * 60 * 1000; e.tick(cx); }
     assert.deepEqual(H.closed, [], "five quiet hours later it is still up");
     H.terminals = [terminal({ app: "claude-code", state: "working" }, 2)];
-    e.tick(cx);
-    assert.deepEqual(H.closed, [], "not at once: a report can lag");
-    now += 3100;
+    e.tick(cx); now += 3100; e.tick(cx);
+    assert.equal(readState().asks[0].state, "stale");
+    assert.deepEqual(H.closed, [], "the terminal moved on: the toast stays");
+    update((s) => { s.asks[0].state = "dismissed"; });
     e.tick(cx);
     assert.deepEqual(H.closed, ["toast1"]);
     e.tick(cx);

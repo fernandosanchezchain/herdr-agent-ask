@@ -7,6 +7,7 @@ import { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseCla
 export { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessage, parseCodexMessage } from "./parse.js";
 const MAX_CHECKED = 300;
 const TOAST_MS = 24 * 3600 * 1000;
+const TOAST_CLOSES = new Set(["sending", "delivered", "dismissed"]);
 const PEEK_MS = 10000;
 // The card shown when neither the Claude Code nor the Codex CLI is on the machine.
 export const NOTICE_ID = "notice:no-classifier";
@@ -194,18 +195,19 @@ export class Engine {
     });
   }
 
-  // A toast stays up until its card is no longer pending: answered, dismissed, or gone stale
-  // because the terminal moved on (a new turn, the agent working, the dialog closed). notify()
-  // treats timeout: null as its 5 s default, so the timeout is a day and the card closes it.
+  // A toast stays up until its card is answered from Asks or dismissed (or the toast is clicked).
+  // A card gone stale because the terminal moved on keeps its toast: the question is still worth
+  // reading. notify() treats timeout: null as its 5 s default, so the timeout is a day.
   toast(ask, title, body) {
     const id = notify({ title, body, level: "warning", timeout: TOAST_MS, action: { name: "tabs-asks.open" } });
     if (id) this.toasts.set(ask.id, id);
   }
   retractToasts() {
     if (!this.toasts.size) return;
-    const open = new Set(readState().asks.filter((a) => a.state === "pending").map((a) => a.id));
+    const states = new Map(readState().asks.map((a) => [a.id, a.state]));
     for (const [askId, id] of this.toasts) {
-      if (open.has(askId)) continue;
+      const st = states.get(askId);
+      if (st && !TOAST_CLOSES.has(st)) continue;
       this.toasts.delete(askId);
       try { closeOverlay(id); } catch (e) { this.debug(`close toast ${id}: ${e?.message ?? e}`); }
     }
