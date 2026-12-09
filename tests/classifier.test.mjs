@@ -117,3 +117,28 @@ test("a turn that ended in a question while a background shell runs gets a card"
   assert.equal(card.question, "Tabs or spaces?");
   assert.deepEqual(await run("Reading files"), [], "working without a background shell: no card");
 });
+
+test("a finished turn read with no question is read once more, while the terminal is still on it", async () => {
+  const asking = fs.readFileSync(new URL("./fixtures/claude-shell-still-running.txt", import.meta.url), "utf8").replace("  ⏵⏵ auto mode on (shift+tab to cycle) · 1 shell still running", "  ⏵⏵ auto mode on (shift+tab to cycle)");
+  const half = asking.replace(/\n\n  Should I look into that miss next\?[\s\S]*?(?=\n\n✻)/, "");
+  assert.doesNotMatch(half, /\?/, "the first screen has no question");
+  const run = async (moveOn) => {
+    resetHerdr(); machine({ claude: true });
+    const reads = [half, asking];
+    let n = 0;
+    H.hc = async (args) => args[0] === "read" ? { code: 0, stdout: JSON.stringify({ text: reads[Math.min(n++, 1)] }), stderr: "" } : { code: 1, stdout: "", stderr: "" };
+    H.terminals = [{ address: "t1", state: "live", status: "done", report: { app: "claude-code", state: "done", msg: "" }, turn: 7, labels: {} }];
+    const cx = { notify() {}, spawn: (fn) => (cx.last = fn(cx)), timer: { after: (ms, cb) => { if (moveOn) { H.terminals[0].turn = 8; H.terminals[0].status = "working"; } queueMicrotask(cb); }, every() {} } };
+    const e = engine({ toast: false });
+    e.started = true;
+    e.tick(cx); await cx.last;
+    return { reads: n, cards: readState().asks.filter((a) => a.state === "pending") };
+  };
+  const once = await run(false);
+  assert.equal(once.reads, 2, "read again");
+  assert.equal(once.cards.length, 1);
+  assert.equal(once.cards[0].id, "t1:p:7");
+  const moved = await run(true);
+  assert.equal(moved.reads, 1, "a new turn started: not read again");
+  assert.equal(moved.cards.length, 0);
+});

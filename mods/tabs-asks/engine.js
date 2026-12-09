@@ -7,10 +7,11 @@ import { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseCla
 export { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessage, parseCodexMessage } from "./parse.js";
 const MAX_CHECKED = 300;
 // Bumped by hand when the engine changes, so asks.log names the build that is running.
-const ENGINE_BUILD = "2026-12-09 peek-gate";
+const ENGINE_BUILD = "2026-12-09 reread";
 const TOAST_MS = 24 * 3600 * 1000;
 const TOAST_CLOSES = new Set(["sending", "delivered", "dismissed"]);
 const PEEK_MS = 10000;
+const REREAD_MS = 5000;
 // The card shown when neither the Claude Code nor the Codex CLI is on the machine.
 export const NOTICE_ID = "notice:no-classifier";
 export const NOTICE_TEXT = "Asks reads plain-text questions with the Claude Code or Codex CLI, and neither is on this machine. Only those two agents are supported for now; dialogs still work. More agents are coming: ask for yours at github.com/sachin-philip/herdr-agent-ask/issues.";
@@ -259,15 +260,33 @@ export class Engine {
     this.checking.add(guard);
     cx.spawn(async (cx) => {
       try {
-        const r = await hc(["read", t.address, "--json", "--lines", "100"]);
-        if (r.code !== 0) { this.debug(`${key} read failed: ${r.stderr}`); return; }
-        const text = JSON.parse(r.stdout).text ?? "";
         const app = reportOf(t)?.app ?? agent?.app ?? null;
-        // Newest turn first. A turn the engine never saw finish (a wake-up started right after it)
-        // may hold a question nobody has answered; at most three turns are tried.
-        const last = parseLastMessage(text, app);
-        const turns = app === "codex" ? [last] : parseClaudeMessages(text).reverse().filter((m) => m.hasQuestion).slice(0, 3);
-        if (!turns.length) turns.push(last);
+        const read = async () => {
+          const r = await hc(["read", t.address, "--json", "--lines", "100"]);
+          if (r.code !== 0) { this.debug(`${key} read failed: ${r.stderr}`); return null; }
+          const text = JSON.parse(r.stdout).text ?? "";
+          // Newest turn first. A turn the engine never saw finish (a wake-up started right after it)
+          // may hold a question nobody has answered; at most three turns are tried.
+          const last = parseLastMessage(text, app);
+          const turns = app === "codex" ? [last] : parseClaudeMessages(text).reverse().filter((m) => m.hasQuestion).slice(0, 3);
+          if (!turns.length) turns.push(last);
+          return { text, turns };
+        };
+        let got = await read();
+        if (!got) return;
+        // A finished turn whose first read has no question is read once more a little later, while the
+        // terminal is still on that turn: the screen can be briefly wrong (2026-12-09 12:54, 205 chars
+        // and no question read from a turn that ended asking one; the same screen parsed whole later).
+        if (!peek && !got.turns[0].hasQuestion) {
+          await new Promise((res) => cx.timer.after(REREAD_MS, () => res()));
+          const now = terminals().find((x) => x.address === t.address && x.state === "live");
+          const st = statusOf(now);
+          if (now && (now.turn ?? 0) === (t.turn ?? 0) && (st === "done" || st === "idle")) {
+            const again = await read();
+            if (again) { this.debug(`${key} reread: ${again.turns[0].message.length} chars, question=${again.turns[0].hasQuestion}`); got = again; }
+          }
+        }
+        const { text, turns } = got;
         // A card made while the agent waited on background work stays up until its question leaves
         // the screen (the person answered in the terminal); wake-ups do not end it.
         const onScreen = new Set(turns.filter((m) => m.hasQuestion).map((m) => m.message.slice(-3000)));
