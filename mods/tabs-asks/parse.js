@@ -45,8 +45,9 @@ export const SCHEMA = JSON.stringify({
     recommended: { type: ["integer", "null"] },
     context: { type: "string" },
     confidence: { type: "number" },
+    same_as: { type: "array", items: { type: "integer" } },
   },
-  required: ["asks", "kind", "question", "options", "questions", "recommended", "context", "confidence"],
+  required: ["asks", "kind", "question", "options", "questions", "recommended", "context", "confidence", "same_as"],
   additionalProperties: false,
 });
 

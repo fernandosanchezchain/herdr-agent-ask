@@ -4,7 +4,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { Engine, NOTICE_ID } from "../mods/tabs-asks/engine.js";
 import fs from "node:fs";
-import { readState } from "../mods/tabs-asks/state.js";
+import { readState, update } from "../mods/tabs-asks/state.js";
 import { resetHerdr } from "./herdr-stub.mjs";
 
 const H = globalThis.__herdr;
@@ -141,4 +141,34 @@ test("a finished turn read with no question is read once more, while the termina
   const moved = await run(true);
   assert.equal(moved.reads, 1, "a new turn started: not read again");
   assert.equal(moved.cards.length, 0);
+});
+
+test("a question the agent asks again in other words replaces its older card", async () => {
+  const screen = fs.readFileSync(new URL("./fixtures/claude-shell-still-running.txt", import.meta.url), "utf8").replace("  ⏵⏵ auto mode on (shift+tab to cycle) · 1 shell still running", "  ⏵⏵ auto mode on (shift+tab to cycle)");
+  const run = async (sameAs) => {
+    resetHerdr(); machine({ claude: true });
+    const exec = H.exec, prompts = [];
+    H.exec = async (cmd, args) => {
+      if (cmd !== "claude") return exec(cmd, args);
+      prompts.push(args.at(-1));
+      return { code: 0, stdout: JSON.stringify({ structured_output: { asks: true, kind: "QUESTION", question: "Look into the 12:54 miss next?", options: ["Yes", "No"], questions: [], recommended: 0, context: "c", confidence: 0.9, same_as: sameAs } }), stderr: "" };
+    };
+    H.hc = async (args) => args[0] === "read" ? { code: 0, stdout: JSON.stringify({ text: screen }), stderr: "" } : { code: 1, stdout: "", stderr: "" };
+    H.terminals = [{ address: "t1", state: "live", status: "done", report: { app: "claude-code", state: "done", msg: "" }, turn: 7, labels: {} }];
+    update((s) => { s.asks = [{ id: "t1:p:6", address: "t1", turn: 6, state: "pending", delivery: "send", kind: "QUESTION", question: "Should I dig into the earlier miss?", options: [], msg: "", agent: "a", detected_at: Date.now() - 60000, moved_on: Date.now() }]; });
+    const cx = { notify() {}, spawn: (fn) => (cx.last = fn(cx)), timer: { after: (ms, cb) => queueMicrotask(cb), every() {} } };
+    const e = engine({ toast: false });
+    e.started = true;
+    e.tick(cx); await cx.last;
+    const byId = (id) => readState().asks.find((a) => a.id === id);
+    return { prompt: prompts[0] ?? "", old: byId("t1:p:6"), fresh: byId("t1:p:7") };
+  };
+  const re = await run([0]);
+  assert.match(re.prompt, /0\. Should I dig into the earlier miss\?/, "the open question is in the prompt");
+  assert.equal(re.fresh?.state, "pending");
+  assert.equal(re.old.state, "dismissed");
+  assert.equal(re.old.note, "Replaced by a newer copy");
+  const fresh = await run([]);
+  assert.equal(fresh.fresh?.state, "pending");
+  assert.equal(fresh.old.state, "pending", "a new question leaves the old card alone");
 });

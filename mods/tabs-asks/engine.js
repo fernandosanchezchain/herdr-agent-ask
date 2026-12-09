@@ -7,7 +7,7 @@ import { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseCla
 export { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessage, parseCodexMessage } from "./parse.js";
 const MAX_CHECKED = 300;
 // Bumped by hand when the engine changes, so asks.log names the build that is running.
-const ENGINE_BUILD = "2026-12-09 toast-on-card";
+const ENGINE_BUILD = "2026-12-09 same-as";
 const TOAST_MS = 24 * 3600 * 1000;
 const TOAST_CLOSES = new Set(["sending", "delivered", "dismissed"]);
 const PEEK_MS = 10000;
@@ -321,7 +321,7 @@ export class Engine {
           if (seen) return;
           this.debug(`${key} peek: ${shells ? "background shell" : "background agents"}, turn ended on screen`);
         }
-        let message = "", model = null;
+        let message = "", model = null, replaces = [];
         for (const turn of turns) {
           this.debug(`${key} message ${turn.message.length} chars, question=${turn.hasQuestion}`);
           if (!turn.hasQuestion || turn.message.length < 8) continue;
@@ -330,7 +330,10 @@ export class Engine {
           // The same question seen again after a wake-up is the card already on screen.
           const raw = turn.message.slice(-3000);
           if (readState().asks.some((a) => a.address === t.address && (a.state === "pending" || a.state === "sending") && a.raw === raw)) { this.debug(`${key} skipped: card already open`); return; }
-          const m = normalize(await this.classify(turn.message, { app, program: agent?.program, msg: "" }, "message"));
+          const open = readState().asks.filter((a) => a.address === t.address && a.delivery === "send" && !a.stopped && (a.state === "pending" || a.state === "stale"))
+            .sort((x, y) => (y.detected_at ?? 0) - (x.detected_at ?? 0)).slice(0, 8);
+          const m = normalize(await this.classify(turn.message, { app, program: agent?.program, msg: "" }, "message", open.map((a) => a.question)));
+          replaces = (Array.isArray(m?.same_as) ? m.same_as : []).map((i) => open[i]?.id).filter(Boolean);
           this.debug(`${key} model: ${JSON.stringify(m)}`);
           if (m && m.asks && m.confidence >= 0.6) { message = turn.message; model = m; break; }
         }
@@ -348,14 +351,21 @@ export class Engine {
           answer: null, answered_at: null, error: null, note: null, waiting: peek,
         };
         let added = false;
-        update((s) => { if (!s.asks.some((a) => a.id === key)) { s.asks.unshift(ask); added = true; } });
+        update((s) => {
+          if (s.asks.some((a) => a.id === key)) return;
+          s.asks.unshift(ask); added = true;
+          for (const a of s.asks) if (replaces.includes(a.id) && (a.state === "pending" || a.state === "stale")) { a.state = "dismissed"; a.note = "Replaced by a newer copy"; a.ended_at = now; }
+        });
+        if (added && replaces.length) { this.debug(`${key} replaces ${replaces.join(", ")}`); this.retractToasts(); }
         if (added && this.config?.toast && this.toastable(t.address)) this.toast(ask, `${ask.agent} is asking`, ask.question);
       } catch (e) { this.debug(`${key} check failed: ${e?.message ?? e}`); }
       finally { this.checking.delete(guard); cx.notify(); }
     });
   }
 
-  async classify(text, ask, mode = "dialog") {
+  // `open`: questions this terminal asked earlier that are still on a card, newest first. The model says
+  // which of them the message asks again, so a re-asked question replaces its older card.
+  async classify(text, ask, mode = "dialog", open = []) {
     const prompt = mode === "message" ? [
       "A coding agent just finished a turn and printed this message to the person. Decide whether it is waiting on an answer. Return JSON only.",
       "asks: true only if the agent needs the person to decide, confirm or tell it something before it can usefully continue (a real question, a choice, a go-ahead). false for rhetorical questions, offers like 'let me know if you want X', summaries, or finished work.",
@@ -366,6 +376,11 @@ export class Engine {
       "recommended: 0-based index of the option the agent said it prefers, else null.",
       "context: under 120 characters, past tense, what the agent did this turn.",
       "confidence: 0 to 1.",
+      ...(open.length ? [
+        "Questions this agent asked earlier that nobody has answered yet, numbered from 0:",
+        ...open.map((q, i) => `${i}. ${one(q)}`),
+        "same_as: the numbers of those earlier questions that this message asks again: the same request, even if worded differently or with updated details. Empty if none, or if the message asks something new.",
+      ] : ["same_as: always empty here."]),
       `Agent program: ${ask.app ?? ask.program?.name ?? "unknown"}.`,
       "Message:", "```", text.slice(-6000), "```",
     ].join("\n") : [
@@ -377,6 +392,7 @@ export class Engine {
       "recommended: 0-based index of an option the agent itself marked recommended, else null.",
       "context: under 120 characters, past tense, what the agent was doing when it stopped.",
       "confidence: 0 to 1.",
+      "same_as: always empty here.",
       `Agent program: ${ask.app ?? ask.program?.name ?? "unknown"}. Status report: ${JSON.stringify(ask.msg)}.`,
       "Screen (last lines):", "```", text.split("\n").slice(-45).join("\n").slice(-6000), "```",
     ].join("\n");
