@@ -131,6 +131,21 @@ test("Claude Code: a question followed by '✻ Waiting for N background agents' 
   assert.equal(isWaiting(screen), true);
 });
 
+test("Claude Code: a background agent's wake-up after '✻ Waiting for N background agents' is the last turn", () => {
+  const screen = fixture("claude-waiting-then-wakeup-question");
+  const segs = parseClaudeMessages(screen);
+  assert.equal(segs.length, 2, "the wake-up after the last footer is a turn, not a recap");
+  assert.equal(segs[0].hasQuestion, false);
+  assert.match(segs[1].message, /What should I post on #296\?/);
+  assert.match(segs[1].message, /3\. Post nothing/);
+  const r = parseClaudeMessage(screen);
+  assert.equal(r.hasQuestion, true);
+  assert.match(r.message, /What should I post on #296\?/);
+  assert.doesNotMatch(segs[0].message, /Agent\(/, "the Agent tool line is dropped");
+  const turns = segs.reverse().filter((m) => m.hasQuestion).slice(0, 3);
+  assert.match(turns[0].message, /What should I post on #296\?/, "the engine's newest-first pick is the wake-up");
+});
+
 test("Claude Code: isWaiting is false while the agent is still printing after the footer", () => {
   const screen = fixture("claude-waiting-background");
   assert.equal(isWaiting(screen.replace("\n\n    ", "\n\n    ").replace(/(✻ Waiting for 3 background agents to finish\n)/, "$1\n⏺ Bash(ls)\n")), false);

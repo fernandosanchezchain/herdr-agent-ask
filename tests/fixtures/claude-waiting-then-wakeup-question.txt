@@ -1,0 +1,34 @@
+✻ Brewed for 3s · done 7:38 PM
+
+❯ /quick-pr-review https://github.com/example-org/port-template/pull/296
+
+⏺ Agent(Quick review port-template#296)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+⏺ An agent is now reviewing port-template#296 with read-only access, and nothing will be posted. Its findings will be printed
+  here when it finishes.
+
+✻ Waiting for 1 background agent to finish
+
+⏺ port-template#296 (a-contributor, fixes #281), a docs-only change to bench/README.md (+6/-3) and docs/benchmarking.md (+26/-5). Grade:
+  Approve with nits. Nothing was posted.
+
+  The PR is at head 9039dfc2eb and the presubmit check passed in 4m8s.
+
+  Findings
+  1. docs/benchmarking.md:46-47 (inside the diff), nit.
+  2. docs/benchmarking.md:224-225 (inside the diff), optional nit.
+
+  The clone is at /tmp/tmp.oYRW8aRIKE/repo.
+
+  What should I post on #296?
+  1. Finding 1 as an inline comment, in a COMMENT review (Recommended)
+  2. Findings 1 and 2 as inline comments, in a COMMENT review
+  3. Post nothing
+
+⏺ Agent "Quick review port-template#296" finished · 1m 45s
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on · 2 background tasks · ↓ to manage

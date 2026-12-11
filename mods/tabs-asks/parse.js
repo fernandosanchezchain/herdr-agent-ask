@@ -156,6 +156,10 @@ export function parseLastMessage(text, app = null) {
   return r.message || app ? r : parseCodexMessage(text);
 }
 
+const TOOL_LINE = /^[⏺•]\s+(Write|Read|Bash|Edit|Grep|Glob|Update|Search|Task|Agent)\(/;
+// "⏺ Agent "…" finished · 1m 45s": Claude Code's notice that a background agent ended, not agent text.
+const STATUS_LINE = /^[⏺●•]\s+.*\bfinished · \d/;
+
 // The turns the agent has finished since the person last sent a prompt, oldest first. Background
 // wake-ups print their own "✻ … done" footer without a new prompt, so one prompt can be followed
 // by several turns; only the last is what the agent said most recently, but an earlier one may
@@ -176,11 +180,14 @@ export function parseClaudeMessages(text) {
   while (i < lines.length && !/^[⏺●•]\s/.test(lines[i]) && !FOOTER.test(lines[i]) && !RULE.test(lines[i]) && !/^❯/.test(lines[i])) i++;
   let end = lines.length;
   for (let k = i; k < lines.length; k++) if (RULE.test(lines[k]) || /^❯/.test(lines[k])) { end = k; break; }
-  // Each chunk runs up to a footer; text after the last footer (a recap) belongs to no turn.
+  // Each chunk runs up to a footer. Text after the last footer is a recap ("※ recap: …"), which
+  // belongs to no turn, unless the agent printed there: a background agent that finished after
+  // "✻ Waiting for N background agents" wakes the turn, and its output has no footer of its own.
   const chunks = [];
   let from = i;
   for (let k = i; k < end; k++) if (FOOTER.test(lines[k])) { chunks.push([from, k]); from = k + 1; }
   if (!chunks.length) chunks.push([i, end]);
+  else if (lines.slice(from, end).some((l) => /^[⏺●•]\s/.test(l) && !TOOL_LINE.test(l) && !STATUS_LINE.test(l))) chunks.push([from, end]);
   return chunks.map(([a, z]) => {
     const out = [];
     let skipDialog = false;
@@ -192,7 +199,7 @@ export function parseClaudeMessages(text) {
       if (/^[⏺●]\s+User (declined|answered)/.test(l)) { skipDialog = true; continue; }
       if (skipDialog && /^\s{2,}/.test(l)) continue;
       skipDialog = false;
-      if (/^[⏺•]\s+(Write|Read|Bash|Edit|Grep|Glob|Update|Search|Task)\(/.test(l)) continue;
+      if (TOOL_LINE.test(l)) continue;
       out.push(l.replace(/^[⏺•]\s+/, "").trimEnd());
     }
     const message = out.join("\n").trim();
