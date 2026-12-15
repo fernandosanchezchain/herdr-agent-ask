@@ -22,6 +22,40 @@ export function wizardOn(text) {
   }
   return null;
 }
+// The text in the agent's input box: Claude Code's `❯` line under a rule and its continuation
+// lines, or Codex's last `›` line. It is either the person's unsent draft or the agent's greyed
+// suggestion ("Try …", a guessed next prompt); the screen text alone cannot tell them apart.
+// Empty when there is no box or nothing in it.
+const BOX_RULE = /^[\s─╌═━]+$/;
+export function inputBoxOn(text) {
+  const lines = (text ?? "").replace(/\r/g, "").split("\n");
+  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 40); i--) {
+    if (/^❯/.test(lines[i])) {
+      let j = i - 1;
+      while (j >= 0 && !lines[j].trim()) j--;
+      if (!(j >= 0 && BOX_RULE.test(lines[j]))) continue;
+      const out = [lines[i].replace(/^❯\s?/, "")];
+      for (let k = i + 1; k < lines.length && !BOX_RULE.test(lines[k]); k++) out.push(lines[k].replace(/^\s{0,2}/, ""));
+      return out.join("\n").trim();
+    }
+    if (/^›(\s|$)/.test(lines[i])) {
+      const out = [lines[i].replace(/^›\s?/, "")];
+      for (let k = i + 1; k < lines.length && /^\s{2}\S/.test(lines[k]); k++) out.push(lines[k].slice(2));
+      return out.join("\n").trim();
+    }
+  }
+  return "";
+}
+
+// Keys that empty an input box of `lines` lines wherever the cursor is, and do nothing to an
+// empty one: kill to line start, kill to line end (twice: the second joins the next line), and
+// Backspace (joins the line above). No Esc and no Ctrl+C: on an idle Claude Code those open
+// the rewind menu or count towards exit, and on a working agent they interrupt it.
+export function wipeKeys(lines) {
+  const n = Math.min(60, Math.max(2, lines + 1));
+  return Array.from({ length: n }, () => ["ctrl+u", "ctrl+k", "ctrl+k", "backspace"]).flat();
+}
+
 // The person said no to the dialog in the terminal: not an answer, whatever the status says.
 export function declinedOn(text) {
   // Only the current turn counts: the lines after the person's last sent prompt (a dialog's

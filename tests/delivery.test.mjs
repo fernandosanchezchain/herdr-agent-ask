@@ -224,3 +224,43 @@ test("after a reload the engine closes a toast it knows only from its card", () 
   e.tick(cx);
   assert.deepEqual(H.closed, ["o7"], "closed once");
 });
+
+// The person's unsent draft in the input box is wiped before the answer is pasted; the agent's
+// greyed suggestion survives the wipe (a paste replaces it) and is not counted as a draft.
+const RULE_LINE = "─".repeat(40);
+const boxed = (...box) => `⏺ Which colour?\n✻ Baked for 2s · done\n\n${RULE_LINE}\n❯ ${box.join("\n  ")}\n${RULE_LINE}\n  ⏵⏵ auto mode on\n`;
+
+test("inputBoxOn reads Claude Code's box and Codex's prompt line, not sent prompts", async () => {
+  const { inputBoxOn } = await import("../mods/asks/state.js");
+  assert.equal(inputBoxOn(boxed("")), "");
+  assert.equal(inputBoxOn(boxed("my draft")), "my draft");
+  assert.equal(inputBoxOn(boxed("line1", "line2")), "line1\nline2");
+  assert.equal(inputBoxOn("❯ sent prompt\n⏺ ok\n✻ Baked · done\n"), "");
+  assert.equal(inputBoxOn(fixture("codex-question")), "Ask Codex to do anything");
+});
+
+test("a typed draft is wiped before the answer is sent", async () => {
+  const a = agent("t1", { screen: boxed("my draft") });
+  a.onKeys = (args) => { if (args.includes("ctrl+u")) a.screen = boxed(""); };
+  const ask = card();
+  panel().sendText(ask, "Green", cx);
+  await cx.last;
+  const keys = a.calls.findIndex((c) => c.startsWith("keys t1 ctrl+u ctrl+k ctrl+k backspace"));
+  const send = a.calls.findIndex((c) => c.startsWith("send"));
+  assert.ok(keys >= 0 && send > keys, a.calls.join("\n"));
+  assert.equal(state(ask.id).state, "delivered");
+});
+
+test("an empty box gets no keys, and a suggestion that survives the wipe does not stop the answer", async () => {
+  let a = agent("t1", { screen: boxed("") });
+  let ask = card();
+  panel().sendText(ask, "Green", cx);
+  await cx.last;
+  assert.ok(!a.calls.some((c) => c.startsWith("keys")), a.calls.join("\n"));
+  a = agent("t1", { screen: boxed('Try "refactor <filepath>"') });
+  ask = card();
+  panel().sendText(ask, "Green", cx);
+  await cx.last;
+  assert.ok(a.calls.some((c) => c.startsWith("send")), a.calls.join("\n"));
+  assert.equal(state(ask.id).state, "delivered");
+});

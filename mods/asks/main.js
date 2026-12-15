@@ -4,7 +4,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, focused, run, theme, hc, exec, nextCommand, appHome, closeOverlay } from "herdr";
-import { readState, update, stillAsking, stillIdle, liveTerminal, wizardOn, declinedOn, logAnswer, age, loadConfig } from "./state.js";
+import { readState, update, stillAsking, stillIdle, liveTerminal, wizardOn, declinedOn, inputBoxOn, wipeKeys, logAnswer, age, loadConfig } from "./state.js";
 
 // How long the panel waits for the agent to react to an answer. hc holds a paste or key
 // press until nobody has typed in that terminal for ~3 s, and a turn takes a moment to start.
@@ -156,6 +156,11 @@ export default class Asks extends View {
       // text is not sitting in the input box, send it once more; if it is sitting there unsent,
       // press Enter. Never more than one extra attempt.
       const send = (force) => hc(["send", "--json", ...(force ? ["--force"] : []), ask.address, text]);
+      // A message to the agent (not a dialog's own text field) replaces whatever the person had
+      // typed in its input box but not sent; otherwise the paste lands after that draft and both
+      // go as one message. Text the wipe cannot remove is the agent's greyed suggestion, which a
+      // paste replaces by itself.
+      if (!live) await this.wipeDraft(ask);
       let r = await send(live);
       this.debug(`${ask.id} send${live ? " --force" : ""} turn ${sentTurn}: code ${r.code} out ${one(r.stdout).slice(0, 200)} err ${one(r.stderr).slice(0, 200)}`);
       if (r.code !== 0) throw new Error(one(r.stderr) || "Could not send the answer");
@@ -177,6 +182,16 @@ export default class Asks extends View {
       if (g && !taken(g)) return { state: "blocked", msg: ask.msg };
       return g;
     });
+  }
+
+  async wipeDraft(ask) {
+    const box = async () => { const rd = await hc(["read", ask.address, "--json"]); try { return rd.code === 0 ? inputBoxOn(JSON.parse(rd.stdout).text ?? "") : ""; } catch { return ""; } };
+    const before = await box();
+    if (!before) return;
+    const r = await hc(["keys", ask.address, ...wipeKeys(before.split("\n").length)]);
+    if (r.code !== 0) throw new Error(one(r.stderr) || "Could not clear the input box");
+    const after = await box();
+    this.debug(`${ask.id} input box ${JSON.stringify(before.slice(0, 80))} → ${after ? `suggestion kept ${JSON.stringify(after.slice(0, 80))}` : "cleared"}`);
   }
 
   deliver(ask, cx, act) {
