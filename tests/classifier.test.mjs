@@ -115,6 +115,11 @@ test("a turn that ended in a question while a background shell runs gets a card"
   assert.match(card.id, /^t1:w:/);
   assert.equal(card.waiting, true);
   assert.equal(card.question, "Tabs or spaces?");
+  // A Monitor tool keeps Claude Code reported as working the same way (cg-libpng t28, 2026-12-16 07:49).
+  const [mon, ...more] = await run("1 monitor still running");
+  assert.equal(more.length, 0);
+  assert.match(mon.id, /^t1:w:/);
+  assert.equal(mon.question, "Tabs or spaces?");
   assert.deepEqual(await run("Reading files"), [], "working without a background shell: no card");
 });
 

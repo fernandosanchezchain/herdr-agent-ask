@@ -312,8 +312,8 @@ export class Engine {
         update((s) => { for (const a of s.asks) if (a.waiting && !a.moved_on && a.address === t.address && a.state === "pending" && !onScreen.has(a.raw)) movedOn(a, Date.now()); });
         if (peek) {
           // Background agents print "Waiting for N background"; a background shell leaves a done footer
-          // while the report says "N shell(s) still running".
-          const shells = /\b\d+ shells? still running\b/.test(msgOf(t)) && endedOnScreen(text);
+          // while the report says "N shell(s) still running" (or "N monitor(s) still running" for a Monitor tool).
+          const shells = /\b\d+ (?:shells?|monitors?) still running\b/.test(msgOf(t)) && endedOnScreen(text);
           if (!(isWaiting(text) || shells) || !turns[0].hasQuestion) return;
           key = `${t.address}:w:${hash(turns[0].message.slice(-3000))}`;
           let seen = false;
