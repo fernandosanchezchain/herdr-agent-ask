@@ -3,7 +3,7 @@
 // report parsers live in parse.js (no Herdr import), so they can be tested with plain Node.
 import { terminals, agents, focused, hc, exec, notify, closeOverlay, appHome } from "herdr";
 import { readState, update, hash, statusOf, reportOf, msgOf, agentName, wizardOn, declinedOn, logAnswer, MAX_ASKS, KEEP_MS } from "./state.js";
-import { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessages, isWaiting, endedOnScreen } from "./parse.js";
+import { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessages, isWaiting, endedOnScreen, spinnerOnScreen } from "./parse.js";
 export { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessage, parseCodexMessage } from "./parse.js";
 const MAX_CHECKED = 300;
 // Bumped by hand when the engine changes, so asks.log names the build that is running.
@@ -25,7 +25,7 @@ const prose = (a) => a.delivery === "send" && !a.stopped;
 const movedOn = (a, now) => { a.moved_on ??= now; a.note = "Terminal moved on"; delete a.gone_since; };
 
 export class Engine {
-  constructor() { this.config = null; this.peeked = new Map(); this.enriching = new Set(); this.notified = new Set(); this.checking = new Set(); this.toasts = new Map(); this.started = false; }
+  constructor() { this.config = null; this.peeked = new Map(); this.settled = new Map(); this.enriching = new Set(); this.notified = new Set(); this.checking = new Set(); this.toasts = new Map(); this.started = false; }
 
   // Called every two seconds and from render: agents() is live, so a blocked agent is seen at once.
   tick(cx) {
@@ -314,12 +314,24 @@ export class Engine {
           // Background agents print "Waiting for N background"; a background shell leaves a done footer
           // while the report says "N shell(s) still running" (or "N monitor(s) still running" for a Monitor tool).
           const shells = /\b\d+ (?:shells?|monitors?) still running\b/.test(msgOf(t)) && endedOnScreen(text);
-          if (!(isWaiting(text) || shells) || !turns[0].hasQuestion) return;
+          // Neither marker is reliable: a short turn ends with no footer, and background tasks keep the
+          // terminal "working" with an empty msg (cg-libxml2 t27, 2026-12-17 15:07: no card). So a turn
+          // also counts as ended when its last message ends in the question, no spinner is live, and
+          // that message is the same as at the previous peek (PEEK_MS earlier): the output stopped.
+          const last = parseClaudeMessages(text).at(-1);
+          const lastHash = last?.hasQuestion ? hash(last.message.slice(-3000)) : null;
+          const prev = this.settled.get(t.address);
+          this.settled.set(t.address, lastHash);
+          // A status msg naming live work ("Reading files") means the turn is still going.
+          const idleMsg = !msgOf(t) || /\bstill running\b/.test(msgOf(t));
+          const stopped = lastHash != null && prev === lastHash && idleMsg && !spinnerOnScreen(text);
+          const why = isWaiting(text) ? "background agents" : shells ? "background shell" : stopped ? "output stopped" : null;
+          if (!why || !turns[0].hasQuestion) return;
           key = `${t.address}:w:${hash(turns[0].message.slice(-3000))}`;
           let seen = false;
           update((s) => { s.checked ??= []; if (s.checked.includes(key) || s.asks.some((a) => a.id === key)) seen = true; else s.checked.push(key); });
           if (seen) return;
-          this.debug(`${key} peek: ${shells ? "background shell" : "background agents"}, turn ended on screen`);
+          this.debug(`${key} peek: ${why}, turn ended on screen`);
         }
         let message = "", model = null, replaces = [];
         for (const turn of turns) {

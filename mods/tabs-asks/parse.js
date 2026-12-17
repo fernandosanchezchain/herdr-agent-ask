@@ -220,6 +220,18 @@ export function isWaiting(text) {
   return false;
 }
 
+// True when Claude Code's live spinner is the agent's last line ("✽ Flummoxing… (24s · ↓ 1.4k tokens)"):
+// a turn is in progress. A "· done" footer and "Waiting for N background" are not spinners.
+export function spinnerOnScreen(text) {
+  const lines = (text ?? "").replace(/\r/g, "").split("\n");
+  for (let k = lines.length - 1; k >= 0; k--) {
+    if (sentPrompt(lines, k)) return false;
+    if (/^[✻✢✶✽*·]\s+\S[^(]*…\s*\(/.test(lines[k]) && !/·\s*done\b|Waiting for \d+ background/.test(lines[k])) return true;
+    if (/^[⏺●•]\s/.test(lines[k]) || /^[✻✢✶✽*]\s/.test(lines[k])) return false;
+  }
+  return false;
+}
+
 // True when the screen shows a finished turn: the agent's last line is a "✻ … · done" footer, with
 // no prompt sent after it. Claude Code ends a turn that way while a background shell it started is
 // still running, and Herdr keeps reporting that terminal as working ("1 shell still running").

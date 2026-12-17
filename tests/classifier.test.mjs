@@ -123,6 +123,35 @@ test("a turn that ended in a question while a background shell runs gets a card"
   assert.deepEqual(await run("Reading files"), [], "working without a background shell: no card");
 });
 
+test("a question with no end marker gets a card once the output stops for a peek", async () => {
+  // cg-libxml2 t27, 2026-12-17 15:07: a short turn printed no "✻ … · done" footer and no "Waiting for N
+  // background", and background tasks kept Herdr reporting it working with an empty msg.
+  const base = fs.readFileSync(new URL("./fixtures/claude-shell-still-running.txt", import.meta.url), "utf8")
+    .replace("✻ Cogitated for 52s · done 1:14 PM\n\n", "")
+    .replace(" · 1 shell still running", " · 10 background tasks");
+  const spinning = base.replace("────", "✽ Flummoxing… (24s · ↓ 1.4k tokens)\n\n────");
+  const run = async (screens, msg = "") => {
+    resetHerdr(); machine({ claude: true });
+    let n = 0;
+    H.hc = async (args) => args[0] === "read" ? { code: 0, stdout: JSON.stringify({ text: screens[Math.min(n++, screens.length - 1)] }), stderr: "" } : { code: 1, stdout: "", stderr: "" };
+    H.terminals = [{ address: "t1", state: "live", status: "working", report: { app: "claude-code", state: "working", msg }, turn: 7, labels: {} }];
+    const cx = { notify() {}, spawn: (fn) => (cx.last = fn(cx)), timer: { after() {}, every() {} } };
+    const e = engine({ toast: false });
+    const counts = [];
+    e.tick(cx);
+    for (let i = 0; i < screens.length; i++) { e.peeked.clear(); cx.last = null; e.tick(cx); await cx.last; counts.push(readState().asks.filter((a) => a.state === "pending").length); }
+    return { counts, cards: readState().asks.filter((a) => a.state === "pending") };
+  };
+  const stopped = await run([base, base]);
+  assert.deepEqual(stopped.counts, [0, 1], "no card on the first read, a card once the same screen is read again");
+  assert.match(stopped.cards[0].id, /^t1:w:/);
+  assert.deepEqual((await run([base, base, base])).counts, [0, 1, 1], "one card, not one per peek");
+  assert.deepEqual((await run([spinning, spinning])).counts, [0, 0], "a live spinner: the turn is still going");
+  assert.deepEqual((await run([base, base], "Reading files")).counts, [0, 0], "a status msg naming live work: still going");
+  const growing = base.replace("  2. No, leave it", "  2. No, leave it\n  3. Later");
+  assert.deepEqual((await run([base, growing])).counts, [0, 0], "the message changed between peeks: not stopped yet");
+});
+
 test("a finished turn read with no question is read once more, while the terminal is still on it", async () => {
   const asking = fs.readFileSync(new URL("./fixtures/claude-shell-still-running.txt", import.meta.url), "utf8").replace("  ⏵⏵ auto mode on (shift+tab to cycle) · 1 shell still running", "  ⏵⏵ auto mode on (shift+tab to cycle)");
   const half = asking.replace(/\n\n  Should I look into that miss next\?[\s\S]*?(?=\n\n✻)/, "");
